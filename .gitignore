@@ -427,3 +427,27 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# Documentation-only publication. Everything else remains local, including
+# rendering scripts, raw data, caches and unreviewed assets. Add new public
+# documents/assets explicitly; do not force-add ignored files.
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/SECURITY.md
+!/SUPPORT.md
+!/CODE_OF_CONDUCT.md
+!/docs/
+!/docs/overview.md
+!/docs/overview-assets/
+!/docs/overview-assets/01_teaser.png
+!/docs/overview-assets/02_overview.png
+!/docs/overview-assets/03_main_results.png
+!/docs/overview-assets/03_main_results_updated.png
+!/docs/overview-assets/04_search_and_downstream.png
+!/docs/overview-assets/04_search_ablations_updated.png
+!/docs/overview-assets/05_annotation_yield_en.png
+!/docs/overview-assets/06_direction_flow_en.png
+!/docs/overview-assets/06_direction_flow_updated.png
+!/docs/overview-assets/07_downstream_results.png
