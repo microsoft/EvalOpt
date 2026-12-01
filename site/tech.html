@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Technical details · EvalOpt</title>
+  <meta name="description" content="Method, results, search controls, feedback efficiency and downstream evidence for EvalOpt, as reported in the submitted paper.">
+  <meta property="og:title" content="EvalOpt · Technical details">
+  <meta property="og:type" content="article">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/IBMPlexSans-VF-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script>document.documentElement.classList.add("js");</script>
+</head>
+<body class="tech-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-nav" id="nav">
+    <div class="site-nav-inner">
+      <a class="site-brand" href="index.html" aria-label="EvalOpt home"><img src="assets/evalopt-mark.svg" width="30" height="30" alt="EO monogram"><span class="brand-name"><span class="wordmark-eval">Eval</span><span class="wordmark-opt">Opt</span></span></a>
+      <nav class="site-links" aria-label="Primary"><a href="index.html">Home</a><a href="index.html#method">Method</a><a href="index.html#results">Results</a><a href="video.html">Video</a><a href="tech.html" aria-current="page">Technical details</a><a class="site-code" href="https://github.com/microsoft/EvalOpt">Code <span aria-hidden="true">↗</span></a></nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Technical details</p>
+        <h1>EvalOpt: Evolving Evaluators for Open-Ended Tasks with Human Feedback</h1>
+        <p>A summary of the method, results, controls and downstream evidence reported in the submitted paper. Table and figure numbers refer to the paper.</p>
+        <nav aria-label="On this page">
+          <ul class="toc">
+            <li><a href="#setup">Setup</a></li>
+            <li><a href="#mining">Preference mining</a></li>
+            <li><a href="#method">Evaluator evolution</a></li>
+            <li><a href="#results">Main results</a></li>
+            <li><a href="#controls">Search controls</a></li>
+            <li><a href="#feedback">Feedback efficiency</a></li>
+            <li><a href="#downstream">Downstream use</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <!-- 01 Setup -->
+    <section class="section" id="setup" aria-labelledby="setup-title">
+      <div class="numbered"><span class="n" aria-hidden="true" data-ordinal>01</span><h2 id="setup-title">Problem setup</h2></div>
+      <div class="prose">
+        <p>Starting from a domain-specific Seed evaluator, EvalOpt revises an agentic evaluator from human feedback while the base model's weights stay fixed. The editable configuration covers prompts, tool use, component connections and scoring rules. The evaluator scores each output on its own, without seeing the competing output or the human preference, and records intermediate observations alongside its score. An LLM-based evolution agent diagnoses execution records and proposes revisions; each candidate is a complete revised evaluator.</p>
+        <p>Within a domain that shares an evaluation standard, the objective is agreement with human preferences on unseen inputs: the probability that the human-preferred output receives the higher deployment score, which aggregates repeated executions by their median.</p>
+        <ul>
+          <li><strong>Splits.</strong> Original-input groups are split into Train, Val and Test before mining. Only Train supplies labels, cases and traces for revision. Val selects the retained evaluator. Test assesses it once, after search is frozen.</li>
+          <li><strong>Endpoint.</strong> Decisive-pair accuracy. Each output is scored independently, and a predicted tie counts as an error. Val and Test scores use the median of three executions per output.</li>
+          <li><strong>Comparisons.</strong> Seed, learned signal fusion, SkillOpt, GEPA and Meta-Harness. All optimizers start from the same Seed evaluator and keep their native search policies, with matched human-feedback and search budgets. Search costs include diagnostics, rejected candidates and validation checkpoints.</li>
+          <li><strong>Models and runs.</strong> GPT-5.6 Sol executes the Seed and evolved evaluators and powers all optimizers. There are <span data-claim="c1_searches">five</span> independent searches per adaptive condition.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 02 Mining -->
+    <section class="section" id="mining" aria-labelledby="mining-title">
+      <div class="numbered"><span class="n" aria-hidden="true" data-ordinal>02</span><h2 id="mining-title">Disagreement-based preference mining</h2></div>
+      <div class="prose">
+        <p>Mining decides which comparisons receive human feedback. Candidate pairs come from existing datasets or from outputs generated for Train inputs. Each signal, a metric or a judge, gives a preference, a tie or no evidence on each quality dimension. Score orientation, tie margins and dimension mappings are fixed before any human preference is revealed.</p>
+        <ul>
+          <li><strong>Source groups.</strong> Signals that share a model or an underlying metric form one source group, so related signals are not counted as independent votes. Within a dimension, a group casts at most one vote, and internal opposition yields an abstention.</li>
+          <li><strong>Ranking.</strong> Pairs are ranked by the number of dimensions on which distinct source groups favor opposite outputs. Ties and missing signals do not count as opposition, and preferences on different dimensions are not compared.</li>
+          <li><strong>Random anchor.</strong> A random anchor, chosen by original-input hashes before ranking, checks for errors shared by all available signals. At a <span data-claim="mine_groups">100</span>-group budget the selected set combines <span data-claim="mine_ranked">80</span> ranked pairs and <span data-claim="mine_anchor">20</span> random-anchor pairs.</li>
+          <li><strong>Labels.</strong> Selected preferences come from compatible existing labels or from new blinded annotation. Label provenance and missing fields are preserved, and unselected labels remain hidden.</li>
+        </ul>
+        <p>Disagreement determines what to query, not which output is correct. Mining is judged by the evaluator improvement it enables, not by how much disagreement it selects. The mining signals include rubric judgments from GPT-5.5, GPT-5.6 Sol, GPT-6 Astra and Claude Sonnet 4.6, together with applicable dimension-specific checks.</p>
+      </div>
+    </section>
+
+    <!-- 03 Evolution -->
+    <section class="section" id="method" aria-labelledby="method-title">
+      <div class="numbered"><span class="n" aria-hidden="true" data-ordinal>03</span><h2 id="method-title">Depth-first evaluator evolution</h2></div>
+      <div class="prose">
+        <p>A failed revision may reflect an incompletely implemented correction rather than evidence against the correction itself. EvalOpt therefore keeps an improvement <em>direction</em>, a target failure pattern paired with a proposed correction, across revisions. Its history records observed outcomes, the evolution agent's interpretations and unresolved questions. Revisions that develop or test the same correction stay in the direction; adopting a different correction starts a new one.</p>
+      </div>
+      <ul class="states" aria-label="Evaluator states">
+        <li><b>Working evaluator <span class="sym">W</span></b>Determines what to try next; may contain provisional changes.</li>
+        <li><b>Reference evaluator <span class="sym">R</span></b>The within-direction comparison and rollback point, updated by locally confirmed Train progress.</li>
+        <li><b>Best evaluator <span class="sym">B</span></b>Selected on Val, retained across directions and returned after search. Each new direction starts from it.</li>
+      </ul>
+
+      <p class="table-caption" id="decision-caption"><b>Candidate decisions</b> (Section 3.3 of the paper). With complete measurements, rejection checks take precedence over confirmation and staging.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="decision-caption">
+        <table class="text-table" aria-labelledby="decision-caption">
+          <thead><tr><th scope="col">Decision</th><th scope="col">Evidence or condition</th><th scope="col">State update</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Confirm</th><td>Supported gain over R, nonnegative local gain, and declared checks satisfied</td><td>R ← C, W ← C</td></tr>
+            <tr><th scope="row">Stage</th><td>Execution-valid, unconfirmed candidate passing rejection checks within provisional limits</td><td>W ← C; R unchanged</td></tr>
+            <tr><th scope="row">Roll back</th><td>Rejection condition or provisional limit reached</td><td>W ← R</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="prose">
+        <h3>Measuring candidate progress</h3>
+        <p>Parent and candidate C are compared on the same cases under a fixed scoring protocol. Local gain compares C with its parent on a local comparison set: a fixed Train panel plus the revision's target and contrast cases and further Train cases for coverage. Accumulated gain compares C with R on a fixed Train panel. A gain or loss counts as supported when it exceeds an empirical repeat-variability buffer. The buffer is a decision heuristic, not a significance test.</p>
+        <p>A declared contrast that declines blocks confirmation but does not by itself trigger rollback, and zero or uncertain gain alone does not trigger rejection. Successive staged candidates share one exploration window and loss limit relative to R. For edits that change scoring, a supported loss or a failed declared mechanism check triggers rollback <em>while retaining diagnostics</em>.</p>
+
+        <h3>Diagnosis</h3>
+        <p>Diagnosis links the intended correction to its execution, to the use of the resulting evidence in scoring, and to the observed ordering changes. A change that was never realized calls for an implementation repair. Evidence that was realized but unused calls for revising how scoring consumes it. When the intended behavior is realized, case-level gains and regressions decide whether the correction needs refinement or reconsideration. Observed records stay separate from the agent's interpretation and survive rejection.</p>
+
+        <h3>Direction decision</h3>
+        <p>The evolution agent records a continue-or-end decision and its reason from the accumulated diagnostics. This is an agent judgment, not a deterministic test that the correction is ineffective. A direction ends on the recorded ending decision, the consecutive-rejection limit or resource exhaustion. Rollback alone neither ends the direction nor erases its history.</p>
+
+        <h3>Global retention</h3>
+        <p>At prespecified checkpoints, an execution-valid W is compared with B on the complete frozen Val cohort and replaces B only under a prespecified improvement criterion. Promotion changes only B, not R, W or the current direction. Val cases and traces stay sealed: the evolution agent receives only the promotion indicator and the retained best score. This limits feedback but does not eliminate adaptive-selection risk. After the final checkpoint, search returns B for one locked Test assessment.</p>
+      </div>
+
+      <figure class="figure">
+        <a href="assets/figures/fig2-workflow.png" aria-label="Open Figure 2 at full resolution">
+          <img src="assets/figures/fig2-workflow-1400.webp" width="1400" height="788" loading="lazy" alt="EvalOpt workflow in three panels. Preference mining: training comparisons with conflicting judgments from several evaluation methods are ranked, combined with a random anchor, and sent for human feedback by reuse or annotation. Evaluator evolution: a candidate evaluator with an evolvable program of task analysis, rubrics, prompts, tool routing, agent tools and scoring rules produces scores and execution traces on a fixed base model; an evolution agent evolves, diagnoses and compares observed with predicted behavior; one direction keeps current execution, diagnostic history and a planned next test until the agent ends it, a rejection streak limit is hit, or the direction budget is spent. Applications: selecting outputs, refining with critiques, and training with rewards.">
+        </a>
+        <figcaption><b>Figure 2.</b> Workflow. Preference mining combines comparisons ranked by within-dimension disagreement with a random anchor. The evolution agent revises the evaluation program with fixed base-model weights, separating candidate decisions from direction continuation. The Val-retained evaluator is used for output selection, critique-guided refinement and reward-guided training.</figcaption>
+      </figure>
+    </section>
+
+    <!-- 04 Results -->
+    <section class="section" id="results" aria-labelledby="results-title">
+      <div class="numbered"><span class="n" aria-hidden="true" data-ordinal>04</span><h2 id="results-title">Evaluator quality under matched budgets</h2></div>
+      <p class="lead">Across <span data-claim="c1_domains">19</span> equally weighted domains in four task families, with a separate evaluator per domain, EvalOpt reaches <span data-claim="c1_evalopt">69.6%</span> held-out decisive-pair accuracy. That is <span data-claim="c1_gain_seed">8.0 pp</span> above the Seed evaluator and <span data-claim="c1_gain_gepa">5.5 pp</span> above GEPA, the strongest baseline.</p>
+      <p class="table-caption" id="c1-caption"><b>Held-out decisive-pair accuracy (%)</b> by task family (number of domains) and overall; SD and differences from Table A7. SV: structured visuals; IG: images and 3D; TG: text generation; AR: automated research.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="c1-caption">
+        <table data-table="c1_families" aria-labelledby="c1-caption">
+          <thead><tr><th scope="col">Evaluator</th><th scope="col">SV (5)</th><th scope="col">IG (6)</th><th scope="col">TG (5)</th><th scope="col">AR (3)</th><th scope="col">Overall</th><th scope="col">SD</th><th scope="col">EvalOpt minus method (pp)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Seed evaluator</th><td>61.7</td><td>58.6</td><td>67.6</td><td>57.0</td><td>61.5</td><td>1.8</td><td>8.0</td></tr>
+            <tr><th scope="row">Learned signal fusion</th><td>63.7</td><td>60.2</td><td>69.0</td><td>57.5</td><td>63.0</td><td>1.7</td><td>6.5</td></tr>
+            <tr><th scope="row">SkillOpt</th><td>64.8</td><td>60.7</td><td>70.3</td><td>58.3</td><td>63.9</td><td>1.1</td><td>5.7</td></tr>
+            <tr><th scope="row">GEPA</th><td>64.7</td><td>61.6</td><td>69.4</td><td>59.3</td><td>64.1</td><td>1.5</td><td>5.5</td></tr>
+            <tr><th scope="row">Meta-Harness</th><td>64.2</td><td>60.9</td><td>69.9</td><td>57.8</td><td>63.7</td><td>2.0</td><td>5.9</td></tr>
+            <tr class="ours"><th scope="row">EvalOpt</th><td>70.6</td><td>67.2</td><td>74.6</td><td>64.2</td><td>69.6</td><td>0.9</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">Accuracy for every method averages five scoring blocks on the same Test pairs. SDs are author-supplied over five equal-domain block averages. Differences use unrounded means.</p>
+
+      <figure class="figure">
+        <a href="assets/figures/fig3-c1-results.png" aria-label="Open Figure 3 at full resolution">
+          <img src="assets/figures/fig3-c1-results-1400.webp" width="1400" height="926" loading="lazy" alt="Three panels. a: a ring chart of the evaluation scope, four task families split into their domains. b: test accuracy against search budget used; EvalOpt rises steadily while SkillOpt, GEPA and Meta-Harness level off. c: per-domain bars for Seed, SkillOpt, GEPA, Meta-Harness and EvalOpt, with EvalOpt's bar the tallest in each domain.">
+        </a>
+        <figcaption><b>Figure 3.</b> (a) Four task families and their domains. (b) Test accuracy of Val-retained checkpoints against consumed search budget, evaluated only after search is frozen; endpoints match Table 1. (c) Per-domain Test accuracy for Seed and four optimizers.</figcaption>
+      </figure>
+
+      <details class="more-data">
+        <summary>Accuracy in every domain (Table A6)</summary>
+        <p class="table-caption" id="a6-caption"><b>Decisive-pair accuracy (%) per domain.</b> N is the stated decisive-pair count per scoring block.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="a6-caption">
+          <table data-table="c1_domains" aria-labelledby="a6-caption">
+            <thead><tr><th scope="col">Domain</th><th scope="col">N</th><th scope="col">Seed</th><th scope="col">Fusion</th><th scope="col">SkillOpt</th><th scope="col">GEPA</th><th scope="col">Meta-Harness</th><th scope="col">EvalOpt</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">SV1</th><td>120</td><td>57.0</td><td>58.2</td><td>61.7</td><td>58.8</td><td>60.2</td><td>64.7</td></tr>
+              <tr><th scope="row">SV2</th><td>160</td><td>68.0</td><td>73.0</td><td>73.1</td><td>70.4</td><td>71.6</td><td>74.8</td></tr>
+              <tr><th scope="row">SV3</th><td>200</td><td>64.5</td><td>65.0</td><td>67.8</td><td>68.4</td><td>69.0</td><td>74.7</td></tr>
+              <tr><th scope="row">SV4</th><td>78</td><td>54.9</td><td>57.4</td><td>57.2</td><td>60.0</td><td>55.6</td><td>66.2</td></tr>
+              <tr><th scope="row">SV5</th><td>67</td><td>63.9</td><td>64.8</td><td>64.2</td><td>66.0</td><td>64.8</td><td>72.5</td></tr>
+              <tr class="group-start"><th scope="row">IG1</th><td>200</td><td>65.0</td><td>64.5</td><td>69.4</td><td>69.9</td><td>70.3</td><td>72.5</td></tr>
+              <tr><th scope="row">IG2</th><td>200</td><td>64.0</td><td>66.8</td><td>65.8</td><td>68.1</td><td>66.6</td><td>74.5</td></tr>
+              <tr><th scope="row">IG3</th><td>64</td><td>59.1</td><td>61.6</td><td>60.9</td><td>63.4</td><td>62.2</td><td>70.0</td></tr>
+              <tr><th scope="row">IG4</th><td>200</td><td>54.0</td><td>56.3</td><td>54.2</td><td>55.8</td><td>53.9</td><td>58.0</td></tr>
+              <tr><th scope="row">IG5</th><td>50</td><td>55.2</td><td>56.8</td><td>55.2</td><td>57.2</td><td>55.6</td><td>64.0</td></tr>
+              <tr><th scope="row">IG6</th><td>64</td><td>54.4</td><td>55.3</td><td>58.4</td><td>55.0</td><td>56.6</td><td>64.4</td></tr>
+              <tr class="group-start"><th scope="row">TG1</th><td>200</td><td>69.0</td><td>68.5</td><td>71.1</td><td>72.9</td><td>71.9</td><td>74.0</td></tr>
+              <tr><th scope="row">TG2</th><td>200</td><td>60.0</td><td>61.9</td><td>63.3</td><td>60.4</td><td>62.7</td><td>69.8</td></tr>
+              <tr><th scope="row">TG3</th><td>200</td><td>70.0</td><td>72.6</td><td>74.4</td><td>71.5</td><td>72.7</td><td>77.2</td></tr>
+              <tr><th scope="row">TG4</th><td>200</td><td>68.0</td><td>70.1</td><td>71.2</td><td>69.7</td><td>71.7</td><td>77.3</td></tr>
+              <tr><th scope="row">TG5</th><td>200</td><td>71.0</td><td>72.0</td><td>71.4</td><td>72.3</td><td>70.7</td><td>74.6</td></tr>
+              <tr class="group-start"><th scope="row">AR1</th><td>200</td><td>63.5</td><td>64.5</td><td>64.6</td><td>63.9</td><td>64.4</td><td>67.2</td></tr>
+              <tr><th scope="row">AR2</th><td>30</td><td>53.3</td><td>52.7</td><td>54.0</td><td>55.3</td><td>53.3</td><td>60.0</td></tr>
+              <tr><th scope="row">AR3</th><td>64</td><td>54.1</td><td>55.3</td><td>56.2</td><td>58.8</td><td>55.6</td><td>65.3</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="table-note">EvalOpt has the highest mean in every domain. Its gain over Seed ranges from <span data-claim="c1_seed_gain_min">3.6</span> to <span data-claim="c1_seed_gain_max">11.3 pp</span>.</p>
+      </details>
+    </section>
+
+    <!-- 05 Controls -->
+    <section class="section" id="controls" aria-labelledby="controls-title">
+      <div class="numbered"><span class="n" aria-hidden="true" data-ordinal>05</span><h2 id="controls-title">Direction continuation and diagnostics</h2></div>
+      <div class="prose">
+        <p>Search and mining analyses use <span data-claim="ctrl_domains">four</span> analysis domains, chosen in advance for diversity and measurement feasibility and weighted equally: webpage generation (SV3), image captioning (IG1), summarization (TG1) and research-idea generation (AR1). Every condition has the same <span data-claim="ctrl_cap">100-unit</span> search cap and shares selected feedback, seed, model, scoring, Val access and cost, apart from the declared intervention.</p>
+        <ul>
+          <li><strong>History-based search</strong> retains diagnostics but may adopt a different correction after each revision.</li>
+          <li><strong>Fixed patience</strong> develops each direction for a Train-tuned number of attempts, subject to common rejection, integrity and resource limits.</li>
+          <li><strong>EvalOpt</strong> conditions continuation on accumulated diagnostics for the current correction.</li>
+        </ul>
+        <p>All three policies share the confirmation, staging and Val-retention rules. Component ablations remove prior-attempt diagnostics (no retained history), withhold case-level traces while keeping aggregate outcomes (reduced feedback), require confirmation before advancing W (no staging), switch direction after the first execution-valid nonconfirming candidate (immediate branching), disable scope adaptation (fixed scope), or restrict edits to SkillOpt's fields (text-only EvalOpt).</p>
+      </div>
+      <p class="table-caption" id="a8-caption"><b>Matched-cost search comparison</b> on the four analysis domains (Table A8; changes as in Figure 4a).</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="a8-caption">
+        <table data-table="search_controls" aria-labelledby="a8-caption">
+          <thead><tr><th scope="col">Condition</th><th scope="col">Pair accuracy (%)</th><th scope="col">Change vs. EvalOpt (pp)</th><th scope="col">Revisions per direction</th></tr></thead>
+          <tbody>
+            <tr class="ours"><th scope="row">EvalOpt</th><td>72.1</td><td>—</td><td>3.8</td></tr>
+            <tr><th scope="row">History-based search</th><td>67.4</td><td>−4.7</td><td>1.6</td></tr>
+            <tr><th scope="row">Fixed patience</th><td>68.2</td><td>−3.9</td><td>3.6</td></tr>
+            <tr><th scope="row">Immediate branching</th><td>67.1</td><td>−5.0</td><td>1.0</td></tr>
+            <tr class="group-start"><th scope="row">No retained history</th><td>67.6</td><td>−4.5</td><td>3.1</td></tr>
+            <tr><th scope="row">Reduced feedback</th><td>68.0</td><td>−4.1</td><td>3.5</td></tr>
+            <tr><th scope="row">No staging</th><td>68.1</td><td>−4.0</td><td>3.4</td></tr>
+            <tr><th scope="row">Fixed scope</th><td>68.7</td><td>−3.4</td><td>3.8</td></tr>
+            <tr><th scope="row">Text-only EvalOpt</th><td>67.9</td><td>−4.2</td><td>3.0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">EvalOpt exceeds fixed patience by <span data-claim="ctrl_gap_fixed">3.9 pp</span>, at an average of <span data-claim="ctrl_depth_evalopt">3.8</span> versus <span data-claim="ctrl_depth_fixed">3.6</span> revisions per direction. Similar mean depths are consistent with a benefit from diagnostic-guided continuation but do not by themselves establish its cause.</p>
+
+      <p class="table-caption" id="a9-caption"><b>Controlled diagnostic decisions</b> (Table A9). Percentages under each scenario's prespecified allowance: complete a useful evidence connection, realize an intended tool call, or stop a realized harmful correction.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="a9-caption">
+        <table data-table="controlled_diagnostics" aria-labelledby="a9-caption">
+          <thead><tr><th scope="col">Policy</th><th scope="col">Integrate useful evidence (%)</th><th scope="col">Repair unrealized tool call (%)</th><th scope="col">End harmful correction (%)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">History-based search</th><td>36</td><td>47</td><td>66</td></tr>
+            <tr><th scope="row">Fixed patience</th><td>63</td><td>59</td><td>43</td></tr>
+            <tr class="ours"><th scope="row">EvalOpt</th><td>71</td><td>74</td><td>76</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">The three columns have different denominators and are not additive.</p>
+    </section>
+
+    <!-- 06 Feedback -->
+    <section class="section" id="feedback" aria-labelledby="feedback-title">
+      <div class="numbered"><span class="n" aria-hidden="true" data-ordinal>06</span><h2 id="feedback-title">Feedback efficiency</h2></div>
+      <div class="prose">
+        <p>In existing-label replay on the four analysis domains, mined feedback raises EvalOpt accuracy from <span data-claim="mine_random_evalopt">70.3%</span> to <span data-claim="ctrl_evalopt">72.1%</span> (<span data-claim="mine_gain">+1.8 pp</span>) at <span data-claim="mine_groups">100</span> revealed input groups. Total model-and-tool cost per search is <span data-claim="mine_cost_mined">106</span> versus <span data-claim="mine_cost_random">102</span> units for random sampling. The two-by-two design below describes the separate effects of feedback selection and search policy; its contrasts are descriptive, with no significance claim.</p>
+      </div>
+      <p class="table-caption" id="a10-caption"><b>Mining and end-to-end comparison</b> (Table A10). Costs are relative units per search, not human labor; fixed-patience tuning is amortized per search.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="a10-caption">
+        <table data-table="mining_2x2" aria-labelledby="a10-caption">
+          <thead><tr><th scope="col">Feedback</th><th scope="col">Search policy</th><th scope="col">Pair accuracy (%)</th><th scope="col">Search</th><th scope="col">Mining</th><th scope="col">Tune</th><th scope="col">Total cost</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Random</th><td>Fixed patience</td><td>67.0</td><td>100</td><td>2</td><td>12</td><td>114</td></tr>
+            <tr><th scope="row">Mined</th><td>Fixed patience</td><td>68.2</td><td>100</td><td>6</td><td>12</td><td>118</td></tr>
+            <tr><th scope="row">Random</th><td>EvalOpt</td><td>70.3</td><td>100</td><td>2</td><td>0</td><td>102</td></tr>
+            <tr class="ours"><th scope="row">Mined</th><td>EvalOpt</td><td>72.1</td><td>100</td><td>6</td><td>0</td><td>106</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="prose">
+        <h3>New annotation: SV1 slide feedback</h3>
+        <p>The SV1 collection compares disagreement-based and random question selection at the same annotation budget, on the same Train pool, Seed evaluator and frozen Val/Test cohorts as the main comparison. Each arm selects <span data-claim="yield_pairs">100</span> pairs and requests <span data-claim="yield_questions">400</span> questions, spending <span data-claim="yield_budget">900</span> allocated individual ratings including adjudication. Mined selection yields <span data-claim="yield_mined">324</span> decisive labels against <span data-claim="yield_random">236</span> (<span data-claim="yield_increase">+37.3%</span>), with fewer questions ending in ties. The mined arm's labels are the SV1 feedback shared by all optimizers in the main comparison.</p>
+      </div>
+      <p class="table-caption" id="a11-caption"><b>SV1 annotation yield at matched budgets</b> (Table A11). Decisive, tie and unresolved outcomes partition the requested questions.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="a11-caption">
+        <table data-table="annotation_yield" aria-labelledby="a11-caption">
+          <thead><tr><th scope="col">Measure</th><th scope="col">Random</th><th scope="col">Mined</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Allocated individual ratings</th><td>900</td><td>900</td></tr>
+            <tr><th scope="row">Pairs / requested questions</th><td>100 / 400</td><td>100 / 400</td></tr>
+            <tr><th scope="row">Overall questions: decisive / tie / unresolved</th><td>54 / 40 / 6</td><td>78 / 14 / 8</td></tr>
+            <tr><th scope="row">Dimension questions: decisive / tie / unresolved</th><td>182 / 104 / 14</td><td>246 / 38 / 16</td></tr>
+            <tr><th scope="row">All decisive labels</th><td>236 (59.0%)</td><td>324 (81.0%)</td></tr>
+            <tr><th scope="row">All ties</th><td>144 (36.0%)</td><td>52 (13.0%)</td></tr>
+            <tr class="ours"><th scope="row">Decisive labels per 100 allocated ratings</th><td>26.2</td><td>36.0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">This is one feedback collection per arm on one domain, not a set of independent annotation studies.</p>
+    </section>
+
+    <!-- 07 Downstream -->
+    <section class="section" id="downstream" aria-labelledby="downstream-title">
+      <div class="numbered"><span class="n" aria-hidden="true" data-ordinal>07</span><h2 id="downstream-title">Downstream use</h2></div>
+      <div class="prose">
+        <p>Higher agreement with human preferences need not improve the outputs an evaluator guides, so downstream quality is judged by blinded human raters rather than by the optimized evaluator. Both studies use the four analysis domains.</p>
+        <ul>
+          <li><strong>C2, critique-guided refinement.</strong> GPT-5.6 Sol, held fixed, generates an initial output and revises it twice. Resource-matched arms receive no critique, a Seed critique or an EvalOpt critique.</li>
+          <li><strong>C3, reward-guided training.</strong> Qwen3.5-9B is trained under the same within-domain recipe with a frozen Seed or EvalOpt reward evaluator, and compared with the untrained Base policy.</li>
+          <li><strong>Assessment.</strong> Three blinded raters judge each output pair. Tie-aware preference is (W + T/2) / (W + L + T); parity is <span data-claim="ds_parity">50%</span>.</li>
+        </ul>
+      </div>
+      <p class="table-caption" id="f4b-caption"><b>Tie-aware preference for EvalOpt-guided over Seed-guided outputs</b> (Figure 4b).</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="f4b-caption">
+        <table data-table="downstream_domains" aria-labelledby="f4b-caption">
+          <thead><tr><th scope="col">Domain</th><th scope="col">C2 critique-guided refinement</th><th scope="col">C3 reward-guided training</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">SV3</th><td>61.3%</td><td>59.4%</td></tr>
+            <tr><th scope="row">IG1</th><td>63.1%</td><td>61.9%</td></tr>
+            <tr><th scope="row">TG1</th><td>60.6%</td><td>58.8%</td></tr>
+            <tr><th scope="row">AR1</th><td>58.1%</td><td>56.3%</td></tr>
+            <tr class="ours"><th scope="row">Equal-domain mean</th><td>60.8%</td><td>59.1%</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="table-caption" id="a16-caption"><b>Downstream controls</b> (Table A16), equally weighted over the four domains.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="a16-caption">
+        <table data-table="downstream_controls" aria-labelledby="a16-caption">
+          <thead><tr><th scope="col">Comparison</th><th scope="col">Tie-aware preference for first arm (%)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">C2 · Seed-guided revision vs. initial output</th><td>57.5</td></tr>
+            <tr><th scope="row">C2 · EvalOpt-guided revision vs. initial output</th><td>63.6</td></tr>
+            <tr class="ours"><th scope="row">C2 · EvalOpt-guided vs. Seed-guided revision</th><td>60.8</td></tr>
+            <tr><th scope="row">C2 · EvalOpt-guided vs. no-critic revision</th><td>58.9</td></tr>
+            <tr class="group-start"><th scope="row">C3 · Seed-reward policy vs. Base</th><td>57.5</td></tr>
+            <tr><th scope="row">C3 · EvalOpt-reward policy vs. Base</th><td>62.1</td></tr>
+            <tr class="ours"><th scope="row">C3 · EvalOpt-reward vs. Seed-reward policy</th><td>59.1</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="table-caption" id="risk-caption"><b>Per-arm risk</b> (Table A16): newly introduced major problems and invalid outputs, relative to the initial output (C2) or Base (C3).</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="risk-caption">
+        <table data-table="downstream_risk" aria-labelledby="risk-caption">
+          <thead><tr><th scope="col">Arm (relative to its reference)</th><th scope="col">Major regression (%)</th><th scope="col">Invalid (%)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">C2 · Seed-guided revision (vs. initial output)</th><td>10.0</td><td>1.0</td></tr>
+            <tr><th scope="row">C2 · EvalOpt-guided revision (vs. initial output)</th><td>7.5</td><td>0.8</td></tr>
+            <tr class="group-start"><th scope="row">C3 · Seed-reward policy (vs. Base)</th><td>12.5</td><td>1.3</td></tr>
+            <tr><th scope="row">C3 · EvalOpt-reward policy (vs. Base)</th><td>10.0</td><td>0.9</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="table-caption" id="a15-caption"><b>Reference-free automatic checks</b> (Table A15): EvalOpt minus Seed, mean ± sample SD across three paired blocks of <span data-claim="ds_inputs">200</span> inputs. Browser checks in percentage points; VQAScore and AlignScore in score points on the 0–100 scale.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="a15-caption">
+        <table data-table="automatic_checks" aria-labelledby="a15-caption">
+          <thead><tr><th scope="col">Measure</th><th scope="col">Unit</th><th scope="col">C2 (EvalOpt minus Seed)</th><th scope="col">C3 (EvalOpt minus Seed)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Render success (SV3)</th><td>pp</td><td>0.0 ± 0.5</td><td>0.8 ± 0.8</td></tr>
+            <tr><th scope="row">Requirement pass (SV3)</th><td>pp</td><td>5.4 ± 1.7</td><td>5.9 ± 2.5</td></tr>
+            <tr><th scope="row">VQAScore (IG1)</th><td>points</td><td>3.1 ± 0.3</td><td>5.0 ± 1.1</td></tr>
+            <tr><th scope="row">AlignScore (TG1)</th><td>points</td><td>2.6 ± 1.6</td><td>3.6 ± 1.7</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">These measures assess specific attributes, such as compatibility or source support. They complement human preference and do not substitute for it. AR1 has no automatic proxy.</p>
+
+      <figure class="figure">
+        <a href="assets/figures/fig4-ablations-downstream.png" aria-label="Open Figure 4 at full resolution">
+          <img src="assets/figures/fig4-ablations-downstream-1400.webp" width="1400" height="597" loading="lazy" alt="Two bar charts. a, search ablations: every ablation and alternative policy has a negative accuracy change relative to full EvalOpt. b, downstream applications: for each of the four analysis domains and their mean, horizontal bars show preference above parity for EvalOpt-guided outputs in critique-guided refinement and reward-guided training.">
+        </a>
+        <figcaption><b>Figure 4.</b> (a) Terminal Test accuracy changes relative to full EvalOpt at matched search and feedback budgets. (b) Tie-aware human preference for EvalOpt-guided versus Seed-guided outputs; bar lengths give percentage points above parity.</figcaption>
+      </figure>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <a class="wordmark" href="index.html"><span class="eval">Eval</span>Opt</a>
+      <p>All numbers on this site come from the submitted paper and are checked against it by script.</p>
+      <a href="https://github.com/microsoft/EvalOpt">Code on GitHub</a>
+    </div>
+  </footer>
+  <script src="site.js" defer></script>
+</body>
+</html>

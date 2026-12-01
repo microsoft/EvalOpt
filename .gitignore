@@ -428,9 +428,8 @@ FodyWeavers.xsd
 *.msm
 *.msp
 
-# Documentation-only publication. Everything else remains local, including
-# rendering scripts, raw data, caches and unreviewed assets. Add new public
-# documents/assets explicitly; do not force-add ignored files.
+# Only the files below are published. Everything else (raw data, caches, run directories, local drafts) stays local;
+# add new public files explicitly.
 *
 !/.gitignore
 !/README.md
@@ -438,15 +437,34 @@ FodyWeavers.xsd
 !/SECURITY.md
 !/SUPPORT.md
 !/CODE_OF_CONDUCT.md
+!/requirements.txt
+!/pytest.ini
+!/.github/
+!/.github/workflows/
+!/.github/workflows/deploy-pages.yml
+!/site/
+!/site/**
+!/evalopt/
+!/evalopt/*.py
+!/scripts/
+!/scripts/evolve.py
+!/scripts/evaluate.py
+!/scripts/mine.py
+!/configs/
+!/configs/t2i_seed.json
+!/configs/mining.example.json
+!/tests/
+!/tests/test_core.py
+!/tests/test_mining.py
 !/docs/
 !/docs/overview.md
+!/docs/media/
+!/docs/media/evalopt-video-poster.jpg
 !/docs/overview-assets/
 !/docs/overview-assets/01_teaser.png
 !/docs/overview-assets/02_overview.png
 !/docs/overview-assets/03_main_results.png
-!/docs/overview-assets/03_main_results_updated.png
 !/docs/overview-assets/04_search_and_downstream.png
-!/docs/overview-assets/04_search_ablations_updated.png
 !/docs/overview-assets/05_annotation_yield_en.png
 !/docs/overview-assets/06_direction_flow_en.png
 !/docs/overview-assets/06_direction_flow_updated.png

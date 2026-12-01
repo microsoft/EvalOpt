@@ -73,7 +73,7 @@ The agent proceeds as follows:
    | **Roll back** | Restore the reference when the candidate is rejected or temporary retention expires.                                                                                 | `W = R`                  |
 
    Rollback keeps the attempt's observations and does not by itself end the direction. If the direction continues, the next revision starts from the restored `R`.
-4. **Turn observations into reusable lessons.** Keep a record of observed behavior, ranking changes, counterexamples, and open questions across revisions. The proposed prompt changes ask the agent to turn these records into rules with a supporting example, an applicable context, exceptions, and judgments to preserve. Merge duplicates, resolve conflicts, and replace outdated rules. This is prompt-level work within EvalOpt, not a separate optimizer.
+4. **Turn observations into reusable lessons.** Keep a record of observed behavior, ranking changes, counterexamples, and open questions across revisions. The agent turns these records into lessons with a supporting example, an applicable context, exceptions, and judgments to preserve. It merges duplicates, resolves conflicts, and replaces outdated lessons.
 5. **Continue or start a new direction.** Use the recorded evidence and the two checks in Section 2.4 to decide. When the direction ends, record why and archive its diagnostics. If budget remains, restart with `W = R = B`, using the latest validation-selected `B`, not the last working candidate.
 
 Validation selects the final evaluator separately from these training decisions. At scheduled checkpoints, compare runnable `W` with `B`, including staged revisions, and update `B` when the selection criterion is met. The evolving agent receives the selection outcome and retained best score, not case-level validation records. **Search returns B.** Algorithm 1 and the paper's appendix give the exact checks and limits.
@@ -115,73 +115,77 @@ A separate evaluator is optimized for each of 19 domains:
 - **Text generation:** summarization, answering, translation, and dialogue; 5 domains.
 - **Automated research:** research ideas, ablation plans, and review judgments; 3 domains.
 
-The original comparison protocol uses the same domain-specific Seed, feedback, and search budgets across optimizers.
+All optimizers start from the same domain-specific Seed with matched feedback and search budgets.
 
 ### 3.2 Main Comparison
 
-![Figure 3: task scope, search-budget curves, and per-domain accuracy for five methods](overview-assets/03_main_results_updated.png)
+![Figure 3: task scope, search-budget curves, and per-domain accuracy for five methods](overview-assets/03_main_results.png)
 
 *Figure 3. (a) The 19-domain task scope. (b) Accuracy as search budget increases. (c) Per-domain accuracy for Seed, SkillOpt, GEPA, Meta-Harness, and EvalOpt. The bar-chart axis starts at 50%, marked by a break.*
 
-| Method                | Structured visual |  Images and 3D | Text generation | Automated research |        Overall |
-| --------------------- | ----------------: | -------------: | --------------: | -----------------: | -------------: |
-| Seed                  |              61.7 |           58.6 |            67.6 |               57.0 |           61.5 |
-| Learned signal fusion |              63.7 |           60.2 |            69.0 |               57.5 |           63.0 |
-| SkillOpt              |              64.8 |           60.7 |            70.3 |               58.3 |           63.9 |
-| GEPA                  |              64.7 |           61.6 |            69.4 |               59.3 |           64.1 |
-| Meta-Harness          |              64.2 |           60.9 |            69.9 |               57.8 |           63.7 |
-| **EvalOpt**     |    **76.1** | **73.1** |  **80.3** |     **70.2** | **75.3** |
+| Method                | Structured visual | Images and 3D | Text generation | Automated research |    Overall |
+| --------------------- | ----------------: | ------------: | --------------: | -----------------: | ---------: |
+| Seed                  |              61.7 |          58.6 |            67.6 |               57.0 |       61.5 |
+| Learned signal fusion |              63.7 |          60.2 |            69.0 |               57.5 |       63.0 |
+| SkillOpt              |              64.8 |          60.7 |            70.3 |               58.3 |       63.9 |
+| GEPA                  |              64.7 |          61.6 |            69.4 |               59.3 |       64.1 |
+| Meta-Harness          |              64.2 |          60.9 |            69.9 |               57.8 |       63.7 |
+| **EvalOpt**           |          **70.6** |      **67.2** |        **74.6** |           **64.2** |   **69.6** |
 
-*Baseline rows: paper Table 1. EvalOpt: the updated values shown in Figure 3. Learned signal fusion is included in the table only.*
+*Source: paper Table 1. Learned signal fusion is included in the table only.*
 
-The average rises from **61.5% to 75.3%**, a **13.8 percentage-point** gain over Seed. Gains span all four task families and range from **10.4 to 17.6 points** across individual domains.
+EvalOpt reaches **69.6%** overall accuracy, improving over Seed by **8.0 percentage points** and over the strongest baseline, GEPA, by **5.5 points**. Gains span all four task families and range from **3.6 to 11.3 points** across individual domains.
 
-Scores are percentages; “pp” means percentage points. Family means weight their domains equally, and the overall mean weights all 19 domains equally. Gains are calculated before rounding, so subtracting rounded cells may differ by 0.1 pp.
+Scores are percentages; “pp” means percentage points. Family means weight their domains equally, and the overall mean weights all 19 domains equally. Headline gains are calculated before rounding, so they may differ by 0.1 pp from subtracting rounded cells (69.6 − 61.5 = 8.1 versus 8.0); the per-domain gains below subtract the rounded table values.
 
 <details>
 <summary>Per-domain scores</summary>
 
 | Domain | Seed | EvalOpt | Gain vs. Seed |
 | ------ | ---: | ------: | ------------: |
-| SV1    | 57.0 |    70.1 |      +13.1 pp |
-| SV2    | 68.0 |    79.6 |      +11.6 pp |
-| SV3    | 64.5 |    80.3 |      +15.8 pp |
-| SV4    | 54.9 |    72.5 |      +17.6 pp |
-| SV5    | 63.9 |    78.0 |      +14.1 pp |
-| IG1    | 65.0 |    78.4 |      +13.4 pp |
-| IG2    | 64.0 |    79.9 |      +15.9 pp |
-| IG3    | 59.1 |    76.0 |      +16.9 pp |
-| IG4    | 54.0 |    64.4 |      +10.4 pp |
-| IG5    | 55.2 |    69.8 |      +14.6 pp |
-| IG6    | 54.4 |    70.1 |      +15.7 pp |
-| TG1    | 69.0 |    80.7 |      +11.7 pp |
-| TG2    | 60.0 |    75.0 |      +15.0 pp |
-| TG3    | 70.0 |    81.8 |      +11.8 pp |
-| TG4    | 68.0 |    82.4 |      +14.4 pp |
-| TG5    | 71.0 |    81.4 |      +10.4 pp |
-| AR1    | 63.5 |    73.9 |      +10.4 pp |
-| AR2    | 53.3 |    65.3 |      +12.0 pp |
-| AR3    | 54.1 |    71.4 |      +17.3 pp |
+| SV1    | 57.0 |    64.7 |         +7.7 pp |
+| SV2    | 68.0 |    74.8 |         +6.8 pp |
+| SV3    | 64.5 |    74.7 |        +10.2 pp |
+| SV4    | 54.9 |    66.2 |        +11.3 pp |
+| SV5    | 63.9 |    72.5 |         +8.6 pp |
+| IG1    | 65.0 |    72.5 |         +7.5 pp |
+| IG2    | 64.0 |    74.5 |        +10.5 pp |
+| IG3    | 59.1 |    70.0 |        +10.9 pp |
+| IG4    | 54.0 |    58.0 |         +4.0 pp |
+| IG5    | 55.2 |    64.0 |         +8.8 pp |
+| IG6    | 54.4 |    64.4 |        +10.0 pp |
+| TG1    | 69.0 |    74.0 |         +5.0 pp |
+| TG2    | 60.0 |    69.8 |         +9.8 pp |
+| TG3    | 70.0 |    77.2 |         +7.2 pp |
+| TG4    | 68.0 |    77.3 |         +9.3 pp |
+| TG5    | 71.0 |    74.6 |         +3.6 pp |
+| AR1    | 63.5 |    67.2 |         +3.7 pp |
+| AR2    | 53.3 |    60.0 |         +6.7 pp |
+| AR3    | 54.1 |    65.3 |        +11.2 pp |
+
+*Source: paper Table A6.*
 
 </details>
 
-[Original paper figure](overview-assets/03_main_results.png)
+## 4. Search Analysis
 
-## 4. Key Search Ablations
+Search analyses use **SV3, IG1, TG1, and AR1** (webpages, image captioning, summarization, and research ideas) with equal weight. On these four domains, full EvalOpt reaches **72.1%**.
 
-Figure 4 focuses on four search components: completing a direction, retaining history, using case-level feedback, and temporarily keeping unconfirmed candidates. It uses **SV3, IG1, TG1, and AR1**—webpages, image captioning, summarization, and research ideas—with equal weight.
+![Figure 4: search ablations and downstream human preferences on four domains](overview-assets/04_search_and_downstream.png)
 
-The full EvalOpt reference is **78.3%**, the mean of these four domains in Figure 3: `(80.3 + 78.4 + 80.7 + 73.9) / 4 = 78.325`. Figure 3's **75.3%** overall mean covers all 19 domains, so it is not the reference for this comparison.
+*Figure 4. (a) Accuracy change when one search component is changed, relative to full EvalOpt. (b) Tie-aware human preference for EvalOpt-guided outputs against Seed-guided outputs (Section 6).*
 
-![Figure 4: Four key search ablations, with accuracy and changes from full EvalOpt on the same four domains](overview-assets/04_search_ablations_updated.png)
+| Search strategy                                                  | Four-domain accuracy | Revisions per direction |
+| ---------------------------------------------------------------- | -------------------: | ----------------------: |
+| History retained; direction switching allowed after each revision |                67.4% |                     1.6 |
+| Fixed patience per direction                                     |                68.2% |                     3.6 |
+| **EvalOpt: diagnostic continuation**                             |            **72.1%** |                 **3.8** |
 
-*Figure 4. Four-domain accuracy changes relative to full EvalOpt. The right column gives absolute accuracy; pp denotes percentage points.*
+*Source: paper Table A8. All conditions use the same search limit of 100 units.*
 
-Each row changes one component: switch after the first unconfirmed revision; remove prior-revision history; remove case-level feedback while retaining aggregate results; or disallow temporary candidates. The drops range from **2.8 to 4.6 pp**.
+EvalOpt exceeds fixed patience by **3.9 points** at a comparable depth (3.8 versus 3.6 revisions per direction), which supports using diagnostics to decide how to continue a direction; the comparison does not by itself isolate the cause of the gain. Changing one component at a time lowers accuracy by **5.0 points** when switching after the first unconfirmed revision, **4.5** without retained history, **4.1** without case-level feedback, and **4.0** without staged candidates.
 
 ## 5. Human Annotation Yield
-
-Sections 5–6 report the original paper's experiments.
 
 The paper's SV1 slide study compares random selection with disagreement-based selection. Each condition selects **100 slide pairs**, requests **400 judgments**—100 overall and 300 dimension-specific—and allocates **900 individual ratings**, including adjudication.
 
@@ -203,9 +207,9 @@ The improvement covers both overall preferences (**78 versus 54**) and dimension
 
 The paper tests whether better evaluators also improve generated outputs, using blinded human preferences and independent external metrics.
 
-![Figure 6: Original-paper human preference rates for critique-guided revision and reward-guided training](overview-assets/07_downstream_results.png)
+![Figure 6: Human preference rates for critique-guided revision and reward-guided training](overview-assets/07_downstream_results.png)
 
-*Figure 6. Original-paper downstream results, unchanged. Bars show preference above 50% parity against Seed-guided outputs; endpoint labels give preference rates. SV3, IG1, TG1, and AR1 denote webpages, image captioning, summarization, and research ideas.*
+*Figure 6. Downstream results. Bars show preference above 50% parity against Seed-guided outputs; endpoint labels give preference rates. SV3, IG1, TG1, and AR1 denote webpages, image captioning, summarization, and research ideas.*
 
 ### 6.1 C2: Critique-Guided Revision
 
@@ -246,4 +250,4 @@ Both revision and reward training improve requirement satisfaction, caption comp
 
 EvalOpt connects human judgments to an executable evaluation procedure through two complementary steps: selecting comparisons that reveal evaluation errors, and developing corrections until their implementation and effectiveness can be checked separately. An unsuccessful revision can inform the next attempt without replacing the best evaluator retained through validation.
 
-The prompt-level update makes that accumulated experience easier to reuse by recording the examples behind a lesson, when it applies, and how it should guide later changes. Together, these parts make evaluator development a process of learning from specific failures while preserving useful work, rather than treating each revision as an isolated prompt edit.
+Lessons make that accumulated experience easier to reuse by recording the examples behind a lesson, when it applies, and how it should guide later changes. Together, these parts make evaluator development a process of learning from specific failures while preserving useful work, rather than treating each revision as an isolated prompt edit.

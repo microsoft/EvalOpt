@@ -1,0 +1,34 @@
+WEBVTT
+
+00:00:00.400 --> 00:00:05.920
+EvalOpt: Evolving Evaluators for Open-Ended Tasks with Human Feedback.
+
+00:00:06.350 --> 00:00:12.302
+People can recognize the better output, even when the evaluator rewards the wrong property.
+
+00:00:12.482 --> 00:00:20.042
+Ordinary search may switch correction direction after one failed implementation, leaving useful evidence unexplored.
+
+00:00:20.222 --> 00:00:25.310
+EvalOpt keeps a promising direction active and searches deeper within it.
+
+00:00:25.490 --> 00:00:32.522
+Each attempt inherits the diagnostic history: what executed, what reached scoring, and what still failed.
+
+00:00:32.702 --> 00:00:38.246
+The mechanism check asks whether the intended behavior was actually realized and used.
+
+00:00:38.426 --> 00:00:44.258
+The gain check asks whether target errors improved without harming protected comparisons.
+
+00:00:44.438 --> 00:00:50.174
+Across nineteen domains, held-out accuracy reaches sixty-nine point six percent.
+
+00:00:50.354 --> 00:00:55.682
+That is eight points over the initial evaluator, and five point five over GEPA.
+
+00:00:55.862 --> 00:01:03.710
+The evolved evaluator also improves refinement and reward training, including gains on independent external metrics.
+
+00:01:03.890 --> 00:01:11.642
+Keep the correction direction. Read the diagnostics. Search deeper until the evidence says to move on.

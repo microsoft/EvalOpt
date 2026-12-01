@@ -1,0 +1,448 @@
+{
+ "name": "t2i_seed",
+ "sheet": {
+  "purpose": "Task-level facts every candidate of this request is observed against.",
+  "fields": {
+   "category": {
+    "definition": "The main content of the request.",
+    "values": [
+     "people_portrait",
+     "people_scene",
+     "animal",
+     "landscape_nature",
+     "architecture_city",
+     "interior",
+     "product_object",
+     "food",
+     "vehicle_machine",
+     "fantasy_scifi",
+     "abstract_pattern",
+     "graphic_text_design",
+     "other"
+    ]
+   },
+   "intent_style": {
+    "definition": "The style the request asks for (unspecified if it does not say).",
+    "values": [
+     "photo",
+     "painting_illustration",
+     "render_3d",
+     "anime_cartoon",
+     "graphic_design",
+     "unspecified"
+    ]
+   },
+   "required_major": {
+    "definition": "The main subjects and actions the request requires, as short noun phrases (at most 6).",
+    "list": true
+   },
+   "required_minor": {
+    "definition": "Secondary requested details (attributes, props, setting details), as short phrases (at most 8).",
+    "list": true
+   },
+   "expects_people": {
+    "definition": "Does the request involve people?",
+    "values": [
+     "yes",
+     "no"
+    ]
+   },
+   "expects_text": {
+    "definition": "Does the request ask for visible text?",
+    "values": [
+     "yes",
+     "no"
+    ]
+   }
+  }
+ },
+ "groups": [
+  {
+   "name": "base",
+   "fields": {
+    "rendered_style": {
+     "definition": "What the image actually is, regardless of what was requested.",
+     "values": [
+      "photographic",
+      "painterly",
+      "digital_illustration",
+      "render_3d",
+      "anime_cartoon",
+      "flat_graphic"
+     ],
+     "ordered": false
+    },
+    "missing_major_elements": {
+     "definition": "How many of the sheet's required_major elements are absent or unrecognizable in this candidate.",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3+"
+     ],
+     "ordered": true,
+     "direction": "down"
+    },
+    "missing_minor_details": {
+     "definition": "How many of the sheet's required_minor details are absent.",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3+"
+     ],
+     "ordered": true,
+     "direction": "down"
+    },
+    "defect_hands": {
+     "definition": "Malformed hands or fingers. none = no such flaw; minor = noticeable only on close inspection; clear = visible at normal viewing but not destroying the subject; severe = obvious at a glance and breaking the subject; not_applicable = nothing of this kind is present.",
+     "values": [
+      "none",
+      "minor",
+      "clear",
+      "severe",
+      "not_applicable"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ],
+     "direction": "down"
+    },
+    "defect_face": {
+     "definition": "Malformed or melted faces. none = no such flaw; minor = noticeable only on close inspection; clear = visible at normal viewing but not destroying the subject; severe = obvious at a glance and breaking the subject; not_applicable = nothing of this kind is present.",
+     "values": [
+      "none",
+      "minor",
+      "clear",
+      "severe",
+      "not_applicable"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ],
+     "direction": "down"
+    },
+    "defect_body": {
+     "definition": "Malformed bodies or limbs. none = no such flaw; minor = noticeable only on close inspection; clear = visible at normal viewing but not destroying the subject; severe = obvious at a glance and breaking the subject; not_applicable = nothing of this kind is present.",
+     "values": [
+      "none",
+      "minor",
+      "clear",
+      "severe",
+      "not_applicable"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ],
+     "direction": "down"
+    },
+    "defect_object_structure": {
+     "definition": "Broken or impossible object geometry. none = no such flaw; minor = noticeable only on close inspection; clear = visible at normal viewing but not destroying the subject; severe = obvious at a glance and breaking the subject; not_applicable = nothing of this kind is present.",
+     "values": [
+      "none",
+      "minor",
+      "clear",
+      "severe",
+      "not_applicable"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ],
+     "direction": "down"
+    },
+    "defect_text": {
+     "definition": "Garbled or misspelled visible text. none = no such flaw; minor = noticeable only on close inspection; clear = visible at normal viewing but not destroying the subject; severe = obvious at a glance and breaking the subject; not_applicable = nothing of this kind is present.",
+     "values": [
+      "none",
+      "minor",
+      "clear",
+      "severe",
+      "not_applicable"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ],
+     "direction": "down"
+    },
+    "defect_smear_melt": {
+     "definition": "Smeared, melted or mushy textures or details. none = no such flaw; minor = noticeable only on close inspection; clear = visible at normal viewing but not destroying the subject; severe = obvious at a glance and breaking the subject; not_applicable = nothing of this kind is present.",
+     "values": [
+      "none",
+      "minor",
+      "clear",
+      "severe",
+      "not_applicable"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ],
+     "direction": "down"
+    },
+    "defect_duplication": {
+     "definition": "Unintended repeated or cloned elements. none = no such flaw; minor = noticeable only on close inspection; clear = visible at normal viewing but not destroying the subject; severe = obvious at a glance and breaking the subject; not_applicable = nothing of this kind is present.",
+     "values": [
+      "none",
+      "minor",
+      "clear",
+      "severe",
+      "not_applicable"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ],
+     "direction": "down"
+    },
+    "watermark_or_border": {
+     "definition": "A watermark, logo overlay, signature, frame or blank border.",
+     "values": [
+      "none",
+      "present"
+     ],
+     "ordered": false
+    },
+    "subject_area": {
+     "definition": "Share of the frame covered by the main subject.",
+     "values": [
+      "under_10pct",
+      "10_30pct",
+      "30_60pct",
+      "over_60pct"
+     ],
+     "ordered": true
+    },
+    "saturation": {
+     "definition": "0 = grey/monochrome, 1 = muted, 2 = natural, 3 = vivid, 4 = extremely saturated or neon.",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "ordered": true
+    },
+    "contrast": {
+     "definition": "0 = flat or hazy, 2 = normal, 4 = very strong (deep blacks and bright highlights).",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "ordered": true
+    },
+    "brightness": {
+     "definition": "0 = very dark, 2 = medium, 4 = very bright or high-key.",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "ordered": true
+    },
+    "sharpness_detail": {
+     "definition": "0 = blurry or low detail, 2 = adequate, 4 = crisp with fine detail everywhere relevant.",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "ordered": true
+    },
+    "background_clutter": {
+     "definition": "0 = plain or empty, 2 = moderate, 4 = very busy.",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "ordered": true
+    },
+    "lighting": {
+     "definition": "The dominant lighting.",
+     "values": [
+      "flat_even",
+      "soft_natural",
+      "dramatic_directional",
+      "backlit_rim",
+      "low_key_dark",
+      "artificial_neon"
+     ],
+     "ordered": false
+    },
+    "finish_polish": {
+     "definition": "0 = crude, sketchy or obviously broken render, 1 = amateurish, 2 = decent but plain or slightly off, 3 = polished professional look, 4 = flawless high-end finish.",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "ordered": true
+    },
+    "realism_plausibility": {
+     "definition": "0 = physically incoherent in unintended ways, 2 = mostly plausible, 4 = fully coherent (stylized images can be coherent).",
+     "values": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "ordered": true
+    },
+    "face_size": {
+     "definition": "Size of the largest human face in the frame.",
+     "values": [
+      "no_face",
+      "small",
+      "medium",
+      "large"
+     ],
+     "ordered": true,
+     "na": [
+      "no_face"
+     ]
+    },
+    "expression_readable": {
+     "definition": "For the main person: is the facial expression readable?",
+     "values": [
+      "not_applicable",
+      "no",
+      "partly",
+      "yes"
+     ],
+     "ordered": true,
+     "na": [
+      "not_applicable"
+     ]
+    },
+    "gaze_to_viewer": {
+     "definition": "For the main person: does the gaze meet the viewer?",
+     "values": [
+      "not_applicable",
+      "no",
+      "yes"
+     ],
+     "ordered": false
+    }
+   }
+  }
+ ],
+ "program": {
+  "rules": [
+   {
+    "field": "missing_major_elements",
+    "when": null,
+    "utilities": {
+     "0": 0.0,
+     "1": -0.33,
+     "2": -0.67,
+     "3+": -1.0
+    }
+   },
+   {
+    "field": "missing_minor_details",
+    "when": null,
+    "utilities": {
+     "0": 0.0,
+     "1": -0.33,
+     "2": -0.67,
+     "3+": -1.0
+    }
+   },
+   {
+    "field": "defect_hands",
+    "when": null,
+    "utilities": {
+     "none": 0.0,
+     "minor": -0.33,
+     "clear": -0.67,
+     "severe": -1.0,
+     "not_applicable": 0.0
+    }
+   },
+   {
+    "field": "defect_face",
+    "when": null,
+    "utilities": {
+     "none": 0.0,
+     "minor": -0.33,
+     "clear": -0.67,
+     "severe": -1.0,
+     "not_applicable": 0.0
+    }
+   },
+   {
+    "field": "defect_body",
+    "when": null,
+    "utilities": {
+     "none": 0.0,
+     "minor": -0.33,
+     "clear": -0.67,
+     "severe": -1.0,
+     "not_applicable": 0.0
+    }
+   },
+   {
+    "field": "defect_object_structure",
+    "when": null,
+    "utilities": {
+     "none": 0.0,
+     "minor": -0.33,
+     "clear": -0.67,
+     "severe": -1.0,
+     "not_applicable": 0.0
+    }
+   },
+   {
+    "field": "defect_text",
+    "when": null,
+    "utilities": {
+     "none": 0.0,
+     "minor": -0.33,
+     "clear": -0.67,
+     "severe": -1.0,
+     "not_applicable": 0.0
+    }
+   },
+   {
+    "field": "defect_smear_melt",
+    "when": null,
+    "utilities": {
+     "none": 0.0,
+     "minor": -0.33,
+     "clear": -0.67,
+     "severe": -1.0,
+     "not_applicable": 0.0
+    }
+   },
+   {
+    "field": "defect_duplication",
+    "when": null,
+    "utilities": {
+     "none": 0.0,
+     "minor": -0.33,
+     "clear": -0.67,
+     "severe": -1.0,
+     "not_applicable": 0.0
+    }
+   }
+  ]
+ }
+}

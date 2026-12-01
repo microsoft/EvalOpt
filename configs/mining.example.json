@@ -1,0 +1,23 @@
+{
+ "pool": "data/pool.jsonl",
+ "loader": null,
+ "signals": [
+  {"name": "seed_score", "kind": "evaluator", "spec": "configs/t2i_seed.json", "group": "seed_evaluator", "dimension": "overall"},
+  {"name": "seed_detail", "kind": "field", "spec": "configs/t2i_seed.json", "field": "sharpness_detail", "group": "seed_evaluator", "dimension": "visual_quality"},
+  {"name": "seed_finish", "kind": "field", "spec": "configs/t2i_seed.json", "field": "finish_polish", "group": "seed_evaluator", "dimension": "visual_quality"},
+  {"name": "seed_missing", "kind": "field", "spec": "configs/t2i_seed.json", "field": "missing_major_elements", "group": "seed_evaluator", "dimension": "prompt_alignment"},
+  {"name": "my_alignment_metric", "kind": "python", "callable": "my_project.signals:alignment_score", "group": "my_alignment_metric", "dimension": "prompt_alignment"},
+  {"name": "my_aesthetic_model", "kind": "python", "callable": "my_project.signals:aesthetic_score", "group": "my_aesthetic_model", "dimension": "visual_quality"}
+ ],
+ "budget": 100,
+ "anchor_share": 0.2,
+ "max_pairs_per_input": 6,
+ "seed": 0,
+ "existing_preferences": null,
+ "preference_loader": null,
+ "questions": {
+  "overall": "Which image is the better result for this request overall?",
+  "prompt_alignment": "Which image follows the request more faithfully?",
+  "visual_quality": "Which image has the better visual quality?"
+ }
+}
