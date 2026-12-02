@@ -213,7 +213,7 @@ The paper tests whether better evaluators also improve generated outputs, using 
 
 ### 6.1 C2: Critique-Guided Revision
 
-A generator revises the same starting output using either Seed or EvalOpt critiques under a matched revision budget. C2 uses a GPT-5.6 Sol generator.
+A generator revises the same starting output using either Seed or EvalOpt critiques under a matched revision budget. C2 uses a GPT-family generator.
 
 EvalOpt-guided revisions receive a **60.8%** human preference rate against Seed-guided revisions and **58.9%** against revisions without a critic, counting ties as half a win.
 

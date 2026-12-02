@@ -1,5 +1,6 @@
 """Evolve an evaluator from preference pairs (see evalopt/evolve.py)."""
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -13,23 +14,37 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', required=True, help='seed evaluator spec (JSON)')
     ap.add_argument('--pairs', required=True, help='training pairs (JSONL)')
-    ap.add_argument('--out', required=True, help='run directory (state, cache, final evaluator)')
-    ap.add_argument('--fit', type=int, default=1500, help='pairs for fitting utilities')
+    ap.add_argument('--out', required=True, help='run directory (state, cache, final evaluator); a rerun resumes it')
+    ap.add_argument('--fit', type=int, default=1500, help='pairs for the residual analysis and for fitting utilities')
     ap.add_argument('--check', type=int, default=1000, help='pairs for the implementation and effectiveness checks')
     ap.add_argument('--confirm', type=int, default=1500, help='pairs for validation')
     ap.add_argument('--steps', type=int, default=12, help='attempts in total')
     ap.add_argument('--max-steps', type=int, default=4, help='attempts per direction')
     ap.add_argument('--max-repairs', type=int, default=3,
                     help='attempts without an implementation pass that end a direction')
+    ap.add_argument('--tie', type=float, default=0.0, help='margins up to this size count as ties')
+    ap.add_argument('--confirm-z', type=float, default=1.64, help='z a first selection on CONFIRM must clear')
+    ap.add_argument('--min-gain', type=float, default=1e9,
+                    help='field classes below this gain open no direction (residual directions follow)')
+    ap.add_argument('--no-profile', action='store_true',
+                    help='no profile direction (e.g. when continuing from an already profiled evaluator)')
+    ap.add_argument('--prior-validations', type=int, default=0,
+                    help='selections already made on this CONFIRM part by earlier runs')
+    ap.add_argument('--no-spend', action='store_true',
+                    help='the same z threshold for every validation (no stricter threshold for repeated comparisons)')
+    ap.add_argument('--exclude', nargs='*', default=[], help='JSON files with lists of pair ids to leave out')
     ap.add_argument('--model', default=None, help='model of the evolving agent (default: EVALOPT_MODEL)')
     ap.add_argument('--effort', default=None, help='reasoning effort of the evolving agent, for reasoning models')
     ap.add_argument('--domain', default='text-to-image',
                     help='the kind of outputs, e.g. text-to-image, webpage, slides, summarization')
-    ap.add_argument('--workers', type=int, default=64)
+    ap.add_argument('--workers', type=int, default=64, help='parallel judge calls')
     a = ap.parse_args()
+    exclude = set().union(*[set(json.loads(Path(p).read_text())) for p in a.exclude]) if a.exclude else set()
     ev = Evolver(Evaluator.load(a.seed), load_pairs(a.pairs), a.out, fit=a.fit, check=a.check, confirm=a.confirm,
-                 steps=a.steps, max_steps=a.max_steps, max_repairs=a.max_repairs, model=a.model, effort=a.effort,
-                 domain=a.domain, workers=a.workers).run()
+                 steps=a.steps, max_steps=a.max_steps, max_repairs=a.max_repairs, tie=a.tie, confirm_z=a.confirm_z,
+                 min_gain=a.min_gain, profile=not a.no_profile, prior_validations=a.prior_validations,
+                 spend=not a.no_spend, exclude=exclude, model=a.model, effort=a.effort, domain=a.domain,
+                 workers=a.workers).run()
     print('final evaluator:', Path(a.out) / 'final.json')
     print(ev.program.report())
 

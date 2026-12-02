@@ -111,7 +111,7 @@ Supply preference pairs as one JSON object per line. This example compares text-
  "winner": {"images": ["imgs/a.png"]}, "loser": {"images": ["imgs/b.png"]}, "human_share": 0.78}
 ```
 
-`human_share` is the share of raters who preferred the winner. It is optional; without it, the metric is accuracy.
+`human_share` is the share of raters who preferred the winner. It is optional; without it, the metric is accuracy. Evolution itself learns from the label only (which output was preferred); `human_share` is used only when evaluating with `scripts/evaluate.py`.
 
 Use `images` for a generated image or screenshots of a rendered page or slides. For a text output such as a summary, an answer, or source code, use `{"content": "..."}`. A candidate can include both `images` and `content`. A mining pool groups candidates by task: `{"input_id": ..., "task": ..., "candidates": [{"images": [...]}, ...]}`.
 
@@ -166,6 +166,16 @@ Within a direction, EvalOpt keeps a working version (**W**) and a reference for 
 
 The agent retains the evidence even when it discards the edit. Each attempt records the change, both checks, and whether the proposed distinction predicts rater choices beyond the evaluator’s existing score margin (a Cochran-Mantel-Haenszel test stratified by margin). Lessons keep the supporting example, where the finding applies, its exceptions, and judgments to preserve. The agent sees this history before proposing another change, and a scoring rule that the evidence went against is refused if proposed again unchanged.
 
+### What is new in this version
+
+The search is the same depth-first loop; these parts were added or tightened:
+
+- **Choosing directions.** The first direction re-weighs all observation fields together (a *profile*), and it is taken up again whenever the selected evaluator gains a field. Later directions come from a residual analysis of the current errors on FIT: accuracy by margin band and by task condition, how ties arise, how often each field sides with raters, and stratified error examples with each field's contribution and the judge's own evidence. The agent diagnoses each example (observation error, missing property, or weighting) before proposing a correction.
+- **Implementation check.** A blind second reader, who sees both outputs but not which one was preferred, re-reads the cited examples; the judge must agree with it. When the judge, seeing one output at a time, puts two outputs at the same level that the blind reader separates, the check reports that the scale saturates at that level, so the agent can split the level instead of dropping the idea.
+- **Validation.** Each further selection on the same CONFIRM split must clear a stricter threshold, so that comparing many candidates against one validation set does not select a lucky one (`--no-spend` keeps one fixed threshold).
+- **Labels only.** Evolution uses which output was preferred, not the vote shares.
+- **Images and text.** When a candidate has both images and text (for example a web page's screenshots and its source), the judge sees both.
+
 ## Project Structure
 
 ```text
@@ -173,7 +183,7 @@ evalopt/
   evaluator.py           # Task sheet -> observations -> preference program; batched, cached collection
   program.py             # Preference program and its utility shapes
   mining.py              # Disagreement-based selection, blinded annotation and adjudication
-  directions.py          # Error classes, field quality, association test, rule fitting
+  directions.py          # Error classes, residual report, field quality, association test, rule fitting
   evolve.py              # Depth-first evolution: directions, checks, W / R / B, lessons, validation
   data.py                # Pairs, task-disjoint splits, metric, bootstrap and sign test
   llm.py                 # OpenAI-compatible JSON-schema client with an on-disk cache

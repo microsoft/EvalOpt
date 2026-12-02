@@ -52,7 +52,7 @@
           <li><strong>Splits.</strong> Original-input groups are split into Train, Val and Test before mining. Only Train supplies labels, cases and traces for revision. Val selects the retained evaluator. Test assesses it once, after search is frozen.</li>
           <li><strong>Endpoint.</strong> Decisive-pair accuracy. Each output is scored independently, and a predicted tie counts as an error. Val and Test scores use the median of three executions per output.</li>
           <li><strong>Comparisons.</strong> Seed, learned signal fusion, SkillOpt, GEPA and Meta-Harness. All optimizers start from the same Seed evaluator and keep their native search policies, with matched human-feedback and search budgets. Search costs include diagnostics, rejected candidates and validation checkpoints.</li>
-          <li><strong>Models and runs.</strong> GPT-5.6 Sol executes the Seed and evolved evaluators and powers all optimizers. There are <span data-claim="c1_searches">five</span> independent searches per adaptive condition.</li>
+          <li><strong>Models and runs.</strong> One GPT-family vision-language model executes the Seed and evolved evaluators and powers all optimizers. There are <span data-claim="c1_searches">five</span> independent searches per adaptive condition.</li>
         </ul>
       </div>
     </section>
@@ -68,7 +68,7 @@
           <li><strong>Random anchor.</strong> A random anchor, chosen by original-input hashes before ranking, checks for errors shared by all available signals. At a <span data-claim="mine_groups">100</span>-group budget the selected set combines <span data-claim="mine_ranked">80</span> ranked pairs and <span data-claim="mine_anchor">20</span> random-anchor pairs.</li>
           <li><strong>Labels.</strong> Selected preferences come from compatible existing labels or from new blinded annotation. Label provenance and missing fields are preserved, and unselected labels remain hidden.</li>
         </ul>
-        <p>Disagreement determines what to query, not which output is correct. Mining is judged by the evaluator improvement it enables, not by how much disagreement it selects. The mining signals include rubric judgments from GPT-5.5, GPT-5.6 Sol, GPT-6 Astra and Claude Sonnet 4.6, together with applicable dimension-specific checks.</p>
+        <p>Disagreement determines what to query, not which output is correct. Mining is judged by the evaluator improvement it enables, not by how much disagreement it selects. The mining signals include rubric judgments from four frontier models (three GPT-family models and Claude Sonnet 4.6), together with applicable dimension-specific checks.</p>
       </div>
     </section>
 
@@ -271,7 +271,7 @@
       <div class="prose">
         <p>Higher agreement with human preferences need not improve the outputs an evaluator guides, so downstream quality is judged by blinded human raters rather than by the optimized evaluator. Both studies use the four analysis domains.</p>
         <ul>
-          <li><strong>C2, critique-guided refinement.</strong> GPT-5.6 Sol, held fixed, generates an initial output and revises it twice. Resource-matched arms receive no critique, a Seed critique or an EvalOpt critique.</li>
+          <li><strong>C2, critique-guided refinement.</strong> A GPT-family model, held fixed, generates an initial output and revises it twice. Resource-matched arms receive no critique, a Seed critique or an EvalOpt critique.</li>
           <li><strong>C3, reward-guided training.</strong> Qwen3.5-9B is trained under the same within-domain recipe with a frozen Seed or EvalOpt reward evaluator, and compared with the untrained Base policy.</li>
           <li><strong>Assessment.</strong> Three blinded raters judge each output pair. Tie-aware preference is (W + T/2) / (W + L + T); parity is <span data-claim="ds_parity">50%</span>.</li>
         </ul>

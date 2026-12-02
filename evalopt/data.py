@@ -28,12 +28,15 @@ def value(margin, share=None, tie=0.0):
     return s if margin > tie else (1 - s) if margin < -tie else 0.5
 
 
-def split(pairs, sizes, seed='split'):
+def split(pairs, sizes, seed='split', exclude=()):
     """{name: pairs} with the given pair counts, by input (an input never spans two parts), fixed hash order.
-    sizes: {name: n_pairs} in order; the last part may be smaller if pairs run out."""
+    sizes: {name: n_pairs} in order; the last part may be smaller if pairs run out. exclude: pair ids left out (e.g.
+    pairs an earlier run already used)."""
+    ex = set(exclude)
     by = {}
     for p in pairs:
-        by.setdefault(input_id(p), []).append(p)
+        if p['pair_id'] not in ex:
+            by.setdefault(input_id(p), []).append(p)
     order = sorted(by, key=lambda k: hashlib.sha256(f'{seed}:{k}'.encode()).hexdigest())
     out, i = {}, 0
     for name, n in sizes.items():

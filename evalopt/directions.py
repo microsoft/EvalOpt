@@ -11,6 +11,10 @@
   association  do raters follow a field beyond what the program already decides? (Cochran-Mantel-Haenszel test,
                stratified by the program's margin.)
   fit_rule     the best rule of one field (replacing the program's rules on that field and condition), or its removal.
+  joint_fit    all fields fitted together: the direction each field takes and the value lost without it.
+  contributions    each field's contribution to one pair's margin.
+  residual_report  where the program is still wrong, on all pairs: accuracy by margin band and by request fact, how
+                   ties arise, and how often each field sides with people.
 """
 from __future__ import annotations
 
@@ -157,7 +161,7 @@ def quality(table, fields, min_n=20):
 def in_class(row, cls, fields):
     if not Program.applies({'when': cls.get('when')}, row['sheet']):
         return False
-    if cls['kind'] == 'residual':
+    if cls['kind'] in ('residual', 'profile'):  # all pairs of the class's condition
         return True
     f = cls['field']
     if cls['kind'] == 'higher':
@@ -228,3 +232,84 @@ def association(table, prog, field, spec, when=None, bins=(0.0, 1.0, 2.5, 5.0)):
     out['odds_ratio'] = round(float(num / den), 3) if den else None
     out['z'] = round(float((sa - ea) / va ** .5), 2) if va else 0.0
     return out
+
+
+def joint_fit(table, prog, fields, scales=(1.0, 2.0, 4.0), tie=0.0, passes=3):
+    """What the data says when all fields count together: coordinate ascent over each field's unconditional rule (a
+    shape of its family, or none) on this table, from prog. Returns the program and, per field with a rule, the value
+    lost without it (in percentage points). Evidence for the evolving agent, not an evaluator."""
+    p = prog.copy()
+    for _ in range(passes):
+        changed = False
+        for f, spec in fields.items():
+            if 'values' not in spec:
+                continue
+            got = fit_rule(table, p, f, spec, tie=tie, scales=scales)
+            if got:
+                p, changed = got[0], True
+        if not changed:
+            break
+    base, lost = table.mean_value(p, tie), {}
+    for r in p.rules:
+        if not r.get('when'):
+            q = p.copy()
+            q.rules = [x for x in q.rules if x is not r and not (x['field'] == r['field'] and not x.get('when'))]
+            lost[r['field']] = round(100 * (base - table.mean_value(q, tie)), 2)
+    return p, lost
+
+
+def contributions(prog, row):
+    """Each field's contribution to the margin (winner - loser) of one pair under prog."""
+    out = defaultdict(float)
+    for side, sg in (('w', 1), ('l', -1)):
+        for r in prog.rules:
+            if prog.applies(r, row['sheet']):
+                u = r['utilities'].get(row[side].get(r['field']), 0.0)
+                out[r['field']] += sg * (1000.0 * u if r.get('tier') == 'decisive' else u)
+    return dict(out)
+
+
+def residual_report(table, prog, fields, sheet_fields, min_group=30):
+    """Where the program is still wrong, on all pairs of the table: accuracy by margin band and by request fact; how
+    ties arise; for every field how often it sides with people where it decides (used fields) or how often it differs
+    (unused fields)."""
+    rows = table.rows
+    if not rows:
+        return {}
+    m = np.array([x * people_sign(r) for x, r in zip(table.margins(prog), rows)])
+
+    def acc(sel):
+        return round(100 * float(np.mean((m[sel] > 1e-9) + 0.5 * (np.abs(m[sel]) <= 1e-9))), 1) if sel.any() else None
+    rep = {'pairs': len(rows), 'accuracy': acc(np.ones(len(rows), bool)), 'right': int((m > 1e-9).sum()),
+           'tie': int((np.abs(m) <= 1e-9).sum()), 'wrong': int((m < -1e-9).sum())}
+    used = {r['field'] for r in prog.rules}
+    ties = [r for r, x in zip(rows, m) if abs(x) <= 1e-9]
+    rep['ties'] = {'all_fields_identical': sum(all(r['w'].get(f) == r['l'].get(f) for f in fields) for r in ties),
+                   'used_fields_identical': sum(all(r['w'].get(f) == r['l'].get(f) for f in used) for r in ties)}
+    nz = np.abs(m) > 1e-9
+    if nz.sum() >= 3:
+        q = np.quantile(np.abs(m[nz]), [1 / 3, 2 / 3])
+        rep['accuracy_by_margin_band'] = {
+            'small': acc(nz & (np.abs(m) <= q[0])), 'medium': acc((np.abs(m) > q[0]) & (np.abs(m) <= q[1])),
+            'large': acc(np.abs(m) > q[1])}
+    by = {}
+    for f, spec in sheet_fields.items():
+        if 'values' not in spec:
+            continue
+        g = defaultdict(list)
+        for i, r in enumerate(rows):
+            g[r['sheet'].get(f)].append(i)
+        by[f] = {str(v): {'pairs': len(ix), 'accuracy': acc(np.isin(np.arange(len(rows)), ix))}
+                 for v, ix in sorted(g.items(), key=lambda kv: -len(kv[1])) if len(ix) >= min_group}
+    rep['accuracy_by_request_fact'] = by
+    side = {}
+    for f in fields:
+        if f in used:
+            c = np.array([contributions(prog, r).get(f, 0.0) * people_sign(r) for r in rows])
+            d = np.abs(c) > 1e-9
+            side[f] = {'used': True, 'decides_pairs': int(d.sum()),
+                       'sides_with_people_pct': round(100 * float(np.mean(c[d] > 0)), 1) if d.any() else None}
+        else:
+            side[f] = {'used': False, 'differs_pairs': int(sum(r['w'].get(f) != r['l'].get(f) for r in rows))}
+    rep['fields'] = side
+    return rep

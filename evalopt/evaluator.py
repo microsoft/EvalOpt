@@ -14,7 +14,8 @@ Spec (JSON):
                                               "ordered": bool, "na": [...], "direction": "up"|"down"|null}}}],
    "retired": [fields no longer used by the program],
    "program": {...}}
-view_px: J sees the images downscaled so that the longer side is view_px (a glance) instead of full resolution.
+view_px: J sees the images downscaled so that the longer side is view_px (a glance) instead of full resolution; per
+group, or for the whole spec.
 Prompts are assembled from the field definitions, so a field and its instruction can never disagree.
 """
 from __future__ import annotations
@@ -60,14 +61,21 @@ def output_key(input_id, candidate):
     return f'{input_id}|{candidate_id(candidate)}'
 
 
+CONTENT_CHARS = 12000  # how much of a candidate's text the judge (and the evolving agent's examples) see
+
+
 def _candidate_blocks(candidate, side=None):
-    """A candidate output: its images (e.g. a generated image, screenshots of a rendered page or slides) and/or its
-    text (e.g. a summary, an answer, source code)."""
+    """What the judge sees of one candidate: its images (e.g. a generated image, screenshots of a rendered page or
+    slides) and its text (e.g. a summary, an answer, source code) - both, when it has both (e.g. a webpage's
+    screenshots and its source)."""
     blocks = []
     for i, path in enumerate(candidate.get('images', ())):
         blocks += [text(f'Candidate image {i + 1}:'), image(path, side)]
-    if candidate.get('content') or not candidate.get('images'):
-        blocks.append(text('Candidate:\n' + (candidate.get('content') or '')[:12000]))
+    body = (candidate.get('content') or '')[:CONTENT_CHARS]
+    if not candidate.get('images'):
+        blocks.append(text('Candidate:\n' + body))
+    elif body:
+        blocks.append(text('Candidate source:\n' + body))
     return blocks
 
 
