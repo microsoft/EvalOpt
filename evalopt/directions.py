@@ -161,7 +161,7 @@ def quality(table, fields, min_n=20):
 def in_class(row, cls, fields):
     if not Program.applies({'when': cls.get('when')}, row['sheet']):
         return False
-    if cls['kind'] in ('residual', 'profile'):  # all pairs of the class's condition
+    if cls['kind'] in ('residual', 'profile', 'aggregate', 'screen'):  # all pairs of the class's condition
         return True
     f = cls['field']
     if cls['kind'] == 'higher':

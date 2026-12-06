@@ -109,6 +109,22 @@ class Evaluator:
             self.spec['retired'].append(name)
         self.program.rules = [r for r in self.program.rules if r['field'] != name]
 
+    def trimmed(self, name='g_scored'):
+        """A deployable copy: the seed's groups as they are, and of the groups evolution added only the fields the
+        program scores, merged into one group (one judge call per output instead of one per added group). The judge
+        then answers fewer questions at once, so re-check the trimmed evaluator on held-out pairs before using it."""
+        used = {r['field'] for r in self.program.rules}
+        spec = json.loads(json.dumps(self.spec))
+        added = [g for g in spec['groups'] if g['name'].startswith('g_')]
+        kept = {k: v for g in added for k, v in g['fields'].items() if k in used}
+        spec['groups'] = [g for g in spec['groups'] if not g['name'].startswith('g_')] + (
+            [{'name': name, 'fields': kept}] if kept else [])
+        left = {k for g in spec['groups'] for k in g['fields']}
+        if spec.get('retired'):  # a retired seed field stays retired
+            spec['retired'] = [k for k in spec['retired'] if k in left]
+        spec['program'] = self.program.to_json()
+        return Evaluator(spec)
+
     # ------------------------------------------------------------------ calls
     def _call(self, system, schema, content, cache_dir):
         return call_json(model=self.spec.get('model', DEFAULT_MODEL), system=system, schema=schema, content=content,

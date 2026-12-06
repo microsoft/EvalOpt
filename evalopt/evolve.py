@@ -43,9 +43,19 @@ direction starts from W = R = B. A problem can be taken up again (up to `max_reo
 The agent sees every earlier attempt with what it showed and keeps LESSONS (findings with evidence); an exact rule
 change found against is refused. The evaluator learns from labels only (which output people chose), never from vote
 shares. Search returns B.
+
+SCREEN and AGGREGATE directions (with `screen` > 0) collect properties too weak to show as single corrections:
+  screen     explain `screen_explain` FIT pairs one by one (errors by default) -> the agent writes `screen_size`
+             questions about ONE output, at least half on the most frequent kinds of explanation -> the judge answers
+             them on FIT and CHECK -> a question is POOLED if, added to W alone (favoured side and strength chosen on
+             FIT), the decisions it fixes outnumber those it breaks on FIT (sign test < `screen_p`) and on CHECK.
+             Nothing is installed; every screened question, with how it did, is kept for later screens.
+  aggregate  once `pool_min` new questions are pooled: all pooled questions added with ONE common strength fitted on
+             FIT -> G on CHECK -> validation on CONFIRM, like any direction.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 from collections import Counter, defaultdict
@@ -55,7 +65,7 @@ from .data import bootstrap, sign_test, split
 from .directions import (Table, association, contributions, diagnose, fit_rule, in_class, joint_fit, people_sign,
                          quality, residual_report)
 from .evaluator import CONTENT_CHARS, Evaluator
-from .llm import DEFAULT_MODEL, call_json, image, text
+from .llm import DEFAULT_MODEL, AuthError, call_json, image, text
 from .program import Program
 
 GLANCE_PX = 384
@@ -135,6 +145,64 @@ whether raters follow a field beyond what the program already decides (odds rati
 Update the LESSONS every time: findings about the raters or the judge (not advice about procedure), each with its
 evidence (attempt ids), a supporting example, the context where it applies, its exceptions and the judgments it must
 preserve. Keep earlier lessons unless new evidence changes them; merge duplicates."""
+
+SCREEN = """You improve a pointwise evaluator of {domain} outputs (a judge records fields of ONE output at a time; a program
+adds them up). Write {k} candidate DISTINCTIONS: questions about ONE output, each with the answer people favour.
+When explanations_of_errors are given, they explain many pairs one by one: kinds that recur across them are the best
+leads. Group the explanations into their main kinds and write at least half of the distinctions about the most frequent
+kinds (in proportion to how often they recur), even where the distinctions found so far are of another kind; the rest
+may follow the distinctions that fixed decisions before.
+What counts is the decisions a distinction FIXES when added to the current program: it can only change a decision where
+it points the other way than the program, so it must carry information the current fields do not. A distinction that
+mostly agrees with what the program already captures adds nothing, however often people agree with it; neither does one
+that almost never differs. For every distinction screened before you see how the judge answered it
+(judge_answers_pct), whether people favour the answer you named or its opposite, and - what decides -
+net_decisions_fixed: decisions fixed minus decisions broken when it is added to the program.
+When one answer takes 80% or more, the question cannot separate outputs: a promising idea asked that way should be asked
+again, rewritten. Questions separate outputs when each level is defined by concrete, visible markers (what a low output
+shows, what a high output shows), not by abstract praise. You may rewrite earlier distinctions that fixed decisions but
+were saturated or vague.
+A distinction may be a holistic quality (overall look, composition, realism, appeal, how capable the process that made
+the output looks) or a local check - what matters is that a judge can decide it from ONE output. Use scale three_level
+(low / medium / high) for graded qualities and yes_no for present/absent checks. A distinction may apply only to some
+requests (say when; the judge answers not_applicable otherwise). Do not restate a current field.
+First state what the distinctions that fixed decisions share and how they differ from those that did not, then write
+the new distinctions."""
+
+EXPLAIN = """People compared two {domain} outputs for the same request and chose A; the current evaluator found the pair hard
+(it preferred B, tied, or preferred A only narrowly). In one short phrase, name the property of A (or the lack of it in
+B) that most plausibly made people prefer A - something a judge could see by looking at ONE output alone - and the
+general kind it belongs to. The property may be local (a detail), holistic (overall look, composition, mood) or a
+production signature (signs of how capable the process that made the output was). Do not restate request facts unless
+the outputs differ in them; prefer what is visibly different."""
+
+EXPLAIN_SETS = """People compared pairs of {domain} outputs and chose the outputs in SET A over their counterparts in SET B. Looking
+across the whole sets (not pair by pair), name up to three recurring signatures that distinguish the chosen outputs -
+properties a judge could see by looking at ONE output alone (local details, holistic look or mood, or a production
+signature). Prefer signatures that recur across many of the chosen outputs."""
+
+LEVELS3 = ['low', 'medium', 'high']
+
+
+def _q_order(spec):
+    """A screened distinction's answers from worst to best."""
+    if spec.get('scale') == 'three_level':
+        return list(LEVELS3) if spec.get('favored', 'high') == 'high' else list(reversed(LEVELS3))
+    return ['no', 'yes'] if spec['favored'] == 'yes' else ['yes', 'no']
+
+
+def _flipped(spec):
+    """The same distinction with the other answer favoured (people may prefer the opposite of what was proposed)."""
+    if spec.get('scale') == 'three_level':
+        return {**spec, 'favored': 'low' if spec.get('favored', 'high') == 'high' else 'high'}
+    return {**spec, 'favored': 'no' if spec['favored'] == 'yes' else 'yes'}
+
+
+def _q_util(spec, u):
+    """Linear utilities of strength u over a screened distinction's answers (worst -u ... best +u)."""
+    order = _q_order(spec)
+    return {v: round(u * (2 * i / (len(order) - 1) - 1), 3) for i, v in enumerate(order)}
+
 
 _S = {'type': 'string'}
 _LESSON = {'type': 'object', 'additionalProperties': False,
@@ -250,6 +318,9 @@ def reading(a):
     impl, eff = a.get('implementation') or {}, a.get('effectiveness') or {}
     if a.get('kind') == 'close':
         return 'closed: ' + str(a.get('reason', ''))[:200]
+    if a.get('kind') == 'screen':
+        return (f"screened {len(a.get('screened', []))} questions; {len(a.get('pooled', []))} fixed decisions on their "
+                'own and were pooled (an aggregate weighs the pool)')
     if not impl.get('passed'):
         return 'not implemented: ' + str(impl.get('reason', ''))[:300]
     b, w = eff.get('better', 0), eff.get('worse', 0)
@@ -308,7 +379,9 @@ class Evolver:
     def __init__(self, evaluator: Evaluator, pairs, out, *, fit=1500, check=1000, confirm=1500, tie=0.0, workers=64,
                  model=None, effort=None, steps=12, max_steps=4, max_repairs=3, stage_limit=2, max_reopen=2, alpha=.05,
                  confirm_z=1.64, min_gain=1e9, min_moved=.05, min_examples=5, min_match=.7, examples=12,
-                 domain='text-to-image', exclude=(), profile=True, spend=True, prior_validations=0):
+                 domain='text-to-image', exclude=(), profile=True, spend=True, prior_validations=0,
+                 screen=0, screen_size=24, screen_explain=300, explain_from='errors', explain_sets=0,
+                 explain_aware=False, screen_p=.05, pool_min=2, pool_tries=2, pool_init=(), screened_init=()):
         self.ev, self.out = evaluator, Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
         # the evaluator learns from the label only (which output was chosen), never from vote details
@@ -319,7 +392,12 @@ class Evolver:
                         max_steps=max_steps, max_repairs=max_repairs, stage_limit=stage_limit, max_reopen=max_reopen,
                         alpha=alpha, confirm_z=confirm_z, min_gain=min_gain, min_moved=min_moved,
                         min_examples=min_examples, min_match=min_match, examples=examples, domain=domain,
-                        profile=profile, spend=spend, prior_validations=prior_validations)
+                        profile=profile, spend=spend, prior_validations=prior_validations,
+                        screen=screen, screen_size=screen_size, screen_explain=screen_explain,
+                        explain_from=explain_from, explain_sets=explain_sets, explain_aware=explain_aware,
+                        screen_p=screen_p, pool_min=pool_min, pool_tries=pool_tries)
+        self.pool_init = list(pool_init)  # pooled distinctions carried over from an earlier run
+        self.screened_init = list(screened_init)  # every distinction screened before, with how it did
         self.cache = self.out / 'cache'
         self.data = None
 
@@ -776,7 +854,10 @@ class Evolver:
     def run(self):
         path = self.out / 'state.json'
         state = json.loads(path.read_text()) if path.exists() else {
-            'step': 0, 'directions': [], 'lessons': [], 'versions': None, 'validations': []}
+            'step': 0, 'directions': [], 'lessons': [], 'versions': None, 'validations': [],
+            'pool': [{**x, 'tries': 0} for x in self.pool_init], 'screened': list(self.screened_init)}
+        state.setdefault('pool', [])
+        state.setdefault('screened', [])
         if 'spec' in state:
             self.ev = Evaluator(state['spec'])
         self.collect(list(self.pairs.values()))
@@ -787,6 +868,12 @@ class Evolver:
             state['versions'] = {'W': W.to_json(), 'R': R.to_json(), 'B': B.to_json()}
             state['spec'] = {**self.ev.spec, 'program': B.to_json()}
             path.write_text(_dumps(state, indent=1))
+
+        def done(s, d):
+            state['step'] = s
+            save()
+            print(_dumps({'step': s, 'direction': d['id'], 'problem': d['class'], 'attempt': d['attempts'][-1],
+                          'status': d['status'], 'validation': d.get('validation')}), flush=True)
         for s in range(state['step'] + 1, self.cfg['steps'] + 1):
             t = self.tables()
             d = next((x for x in state['directions'] if x['status'] == 'open'), None)
@@ -796,6 +883,24 @@ class Evolver:
                 if d is None:
                     state['stopped'] = f'step {s}: no error class left'
                     break
+            if d['class']['kind'] == 'screen':
+                record = self.screen(state, d, t, W, s)
+                d['attempts'].append(record)
+                d['status'], d['end'] = 'closed', f"screened {len(record['screened'])}, pooled {len(record['pooled'])}"
+                self.drop_unused(W, R, B)
+                done(s, d)
+                continue
+            if d['class']['kind'] == 'aggregate':
+                record, C = self.aggregate(state, d, t, W, s)
+                record['effectiveness'] = self.effectiveness(t['check'], W, C, d['class'])
+                verdict = record['effectiveness']['verdict']
+                record['decision'] = 'confirm' if verdict == 'passed' else 'stage' if verdict == 'inconclusive' else 'rollback'
+                if verdict != 'against':
+                    W = C.copy()  # validation decides
+                d['attempts'].append(record)
+                W, R, B = self.end(state, d, f'aggregate: {reading(record)}', W, R, B, s)
+                done(s, d)
+                continue
             prop, shown = self.propose(state, d, t['fit'], W)
             state['lessons'] = prop['lessons']
             record = {'step': s, 'kind': prop['step'], 'hypothesis': prop['hypothesis'], 'change': prop['change'],
@@ -834,10 +939,7 @@ class Evolver:
                                        W, R, B, s)
                 elif len(d['attempts']) >= self.cfg['max_steps']:
                     W, R, B = self.end(state, d, f'{self.cfg["max_steps"]} attempts', W, R, B, s)
-            state['step'] = s
-            save()
-            print(_dumps({'step': s, 'direction': d['id'], 'problem': d['class'], 'attempt': d['attempts'][-1],
-                          'status': d['status'], 'validation': d.get('validation')}), flush=True)
+            done(s, d)
         d = next((x for x in state['directions'] if x['status'] == 'open'), None)
         if d is not None:
             W, R, B = self.end(state, d, 'step budget reached', W, R, B, state['step'])
@@ -852,6 +954,15 @@ class Evolver:
         taken up again (with another correction) up to max_reopen times, after the untried ones."""
         profiled = [x for x in state['directions'] if x['class']['kind'] == 'profile']
         fields_now = sorted({r['field'] for r in B.rules})  # re-profile whenever the validated program gained fields
+        pooled = sorted(x['field'] for x in state.get('pool', []))
+        new_in_pool = [x for x in state.get('pool', []) if not x.get('aggregated')]
+        # enough new pooled distinctions: weigh them all together (after the first profile, if there is one)
+        if (profiled or not self.cfg['profile']) and len(new_in_pool) >= self.cfg['pool_min']:
+            cls = {'field': None, 'when': None, 'kind': 'aggregate', 'value': None, 'direction': None,
+                   'n': len(t['fit']), 'pooled_fields': pooled}
+            d = {'id': f'd{len(state["directions"]) + 1}', 'class': cls, 'status': 'open', 'attempts': [], 'opened': s}
+            state['directions'].append(d)
+            return d
         if self.cfg['profile'] and (not profiled or set(fields_now) - set(profiled[-1].get('fields_at_open', []))):
             m = t['fit'].margins(B)  # first: how the program as a whole uses the observed fields
             cls = {'field': None, 'when': None, 'kind': 'profile', 'value': None, 'direction': None, 'n': len(t['fit']),
@@ -860,6 +971,12 @@ class Evolver:
                    'fields_unused': sorted(set(self.ev.fields) - {r['field'] for r in B.rules})}
             d = {'id': f'd{len(state["directions"]) + 1}', 'class': cls, 'status': 'open', 'attempts': [], 'opened': s,
                  'fields_at_open': fields_now}
+            state['directions'].append(d)
+            return d
+        if self.cfg['screen'] and sum(x['class']['kind'] == 'screen' for x in state['directions']) < self.cfg['screen']:
+            d = {'id': f'd{len(state["directions"]) + 1}', 'status': 'open', 'attempts': [], 'opened': s,
+                 'class': {'field': None, 'when': None, 'kind': 'screen', 'value': None, 'direction': None,
+                           'n': len(t['fit'])}}
             state['directions'].append(d)
             return d
         times = Counter(_dumps([x['class']['field'], x['class']['when'], x['class']['kind']])
@@ -891,6 +1008,9 @@ class Evolver:
                 B = W.copy()
             d['validation'] = {'selected': val['selected'], 'best_score': round(t['confirm'].mean_value(B), 4)}
             state['validations'].append({'step': s, 'direction': d['id'], **val})
+        if state.get('pool'):  # installed or repeatedly unused distinctions leave the pool
+            used = {r['field'] for r in B.rules}
+            state['pool'] = [x for x in state['pool'] if x['field'] not in used and x['tries'] < self.cfg['pool_tries']]
         self.drop_unused(B)  # the next direction starts from B; a rejected change survives only as a record
         return B.copy(), B.copy(), B
 
@@ -908,6 +1028,204 @@ class Evolver:
         return {'diff': bs['diff'], 'ci': bs['ci'], 'z': round(bs['z'], 2), 'better': int((v1 - v0 > 1e-9).sum()),
                 'worse': int((v1 - v0 < -1e-9).sum()), 'z_required': round(zk, 2), 'k': k,
                 'selected': bool(bs['z'] >= zk)}
+
+    # ------------------------------------------------------------------ screen and accumulate
+    def screen(self, state, d, t, W, s):
+        """Screen candidate distinctions by the decisions they fix: the agent writes screen_size questions about one
+        output (led by explanations of many errors), the judge records them on FIT and CHECK, and each question that
+        fixes decisions when added to the current program (sign test on FIT, net gain on CHECK) goes to the pool. The
+        side people favour is learned from FIT, not taken from the proposal. Nothing is installed here: an aggregate
+        later weighs the pool together and is validated like any other change."""
+        fit = t['fit']
+        show = lambda q: {'favored': q.get('favored'), 'net_decisions_fixed_fit': q.get('net_fit'),
+                          'net_decisions_fixed_check': q.get('net_check'),
+                          'people_favour': ('the answer you favoured' if q.get('direction', 1) == 1 else
+                                            'the OPPOSITE of the answer you favoured'),
+                          'judge_answers_pct': q.get('answers_pct')}
+        rec = {q['question']: q for q in state.get('screened', [])}  # every distinction screened so far (all runs)
+        known = [{'distinction': q['question'][:300], **show(q)} for q in rec.values() if q.get('pooled')]
+        earlier = [{'question': q['question'][:300], **show(q)} for q in rec.values() if not q.get('pooled')]
+        rep = residual_report(fit, W, self.ev.fields, self.ev.sheet_fields)
+        wrong = self.stratified_errors(fit, W, d['class'], d['id'])[:8]
+        blocks = [text(_dumps({'current_fields': {k: v['definition'][:300] for k, v in self.ev.fields.items()},
+                               'residual_report': {k: v for k, v in rep.items() if k != 'fields'},
+                               'found_fixing_decisions': known, 'screened_not_kept': earlier})),
+                  text('Example errors (A = the output people chose):')]
+        for i, r in enumerate(wrong):
+            p = self.pairs[r['pid']]
+            blocks.append(text(_dumps({'example': i, 'task': p['task'][:600], 'sheet': r['sheet']})))
+            for lab, side in (('A', 'winner'), ('B', 'loser')):
+                blocks.append(text(f'Output {lab}:' + (f"\n{p[side]['content'][:CONTENT_CHARS]}" if p[side].get('content') else '')))
+                blocks += [image(path, 512) for path in p[side].get('images', [])[:2]]
+        if self.cfg['screen_explain']:  # hypotheses from MANY pairs, each explained on its own, merged by the screener
+            many = self.explain_rows(fit, W, d)
+            ex = [f"{x['kind'].strip()}: {x['property'].strip()}" for x in self.explain_errors(many, W) if x.get('kind')]
+            blocks.insert(1, text(_dumps({'explanations_of_errors': {
+                'n_explained': len(ex), 'note': 'each pair explained on its own (kind: what about the chosen A people '
+                                                'preferred); merge them and look for kinds that recur', 'explanations': ex}})))
+        k = self.cfg['screen_size']
+        schema = {'type': 'object', 'additionalProperties': False, 'required': ['what_fixing_ones_share', 'questions'],
+                  'properties': {'what_fixing_ones_share': _S, 'questions': {
+                      'type': 'array', 'minItems': k, 'maxItems': k, 'items': {
+                          'type': 'object', 'additionalProperties': False, 'required': ['question', 'favored', 'scale'],
+                          'properties': {'question': _S, 'favored': {'type': 'string', 'enum': ['yes', 'no']},
+                                         'scale': {'type': 'string', 'enum': ['yes_no', 'three_level']}}}}}}
+        out = call_json(model=self.cfg['model'], name='screen', reasoning_effort=self.cfg['effort'], schema=schema,
+                        system=SCREEN.replace('{domain}', self.cfg['domain']).replace('{k}', str(k)), content=blocks,
+                        cache_dir=self.cache / 'propose')
+        qs = out['questions']
+        tag = hashlib.sha256(_dumps(qs).encode()).hexdigest()[:6]  # unique across runs (a resumed pool mixes runs)
+
+        def field(q):
+            if q.get('scale') == 'three_level':  # a graded quality: low / medium / high, high favoured
+                return {'definition': q['question'] + " Answer low, medium or high; not_applicable only when the "
+                                                      "question's condition does not hold for this task.",
+                        'values': LEVELS3 + ['not_applicable'], 'na': ['not_applicable'], 'favored': 'high',
+                        'scale': 'three_level'}
+            return {'definition': q['question'] + " Answer not_applicable only when the question's condition does not "
+                                                  "hold for this task.",
+                    'values': ['no', 'yes', 'not_applicable'], 'na': ['not_applicable'], 'favored': q['favored']}
+        group = {'name': f'g_screen_{tag}', 'fields': {f's{tag}_{i}': field(q) for i, q in enumerate(qs)}}
+        self.ev.spec['groups'].append(group)
+        self.collect(self.parts['fit'] + self.parts['check'], groups=[group['name']])
+        t.update(self.tables())
+        screened, pooled = [], []
+        for (name, spec), q in zip(group['fields'].items(), qs):
+            fx = self.fixes(t, W, name, spec)
+            ok = fx['net_fit'] > 0 and fx['p_fit'] < self.cfg['screen_p'] and fx['net_check'] > 0
+            # how the judge answered it, one output at a time: a question most outputs get the same answer to cannot
+            # separate them - the screener sees this to rewrite such questions
+            ans = Counter(r[side].get(name) for r in t['fit'].rows for side in ('w', 'l'))
+            tot = sum(ans.values()) or 1
+            screened.append({'field': name, 'question': q['question'], 'favored': q['favored'], 'scale': q['scale'],
+                             'answers_pct': {a: round(100 * v / tot) for a, v in ans.most_common() if a is not None},
+                             'pooled': ok, **fx})
+            state.setdefault('screened', []).append(screened[-1])
+            if ok and name not in {x['field'] for x in state['pool']}:
+                extra = {'favored': _flipped(spec)['favored']} if fx['direction'] == -1 else {}
+                state['pool'].append({'field': name, 'group': json.loads(_dumps(group)),  # exactly as observed (cached)
+                                      **extra, 'from': d['id'], 'tries': 0})
+                pooled.append(name)
+        return {'step': s, 'kind': 'screen', 'hypothesis': f'{k} candidate distinctions screened by decisions fixed',
+                'change': {'kind': 'screen', 'questions': qs}, 'shown': [r['pid'] for r in wrong],
+                'screened': screened, 'pooled': pooled, 'pattern': out.get('what_fixing_ones_share')}
+
+    def explain_rows(self, fit, W, d):
+        """The FIT pairs to explain: the program's errors (default), the pairs it is least sure about (right and wrong),
+        or a random sample."""
+        n, src = self.cfg['screen_explain'], self.cfg['explain_from']
+        if src == 'random':
+            return random.Random(d['id'] + '_random').sample(fit.rows, min(n, len(fit.rows)))
+        if src == 'uncertain':  # explaining only errors tends to describe the reverse of the program's own features
+            m = fit.margins(W)
+            order = sorted(range(len(fit.rows)), key=lambda i: (abs(float(m[i])), random.Random(d['id'] + str(i)).random()))
+            return [fit.rows[i] for i in order[:n]]
+        return self.stratified_errors(fit, W, d['class'], d['id'] + '_explain')[:n]
+
+    def explain_errors(self, rows, prog=None):
+        """One short explanation per pair (what about the chosen output A people preferred), in parallel; or, with
+        explain_sets k > 1, a few recurring signatures per set of k chosen outputs against their counterparts. With
+        explain_aware the explainer sees what the program already records and names what it does not capture."""
+        from concurrent.futures import ThreadPoolExecutor
+        known = ''
+        if self.cfg['explain_aware'] and prog is not None:
+            used = sorted({r['field'] for r in prog.rules} & set(self.ev.fields))
+            known = ('\nThe evaluator ALREADY records these (and still found this hard); name what they do not '
+                     'capture:\n' + '\n'.join(f"- {self.ev.fields[f]['definition'][:160]}" for f in used))
+        schema = {'type': 'object', 'additionalProperties': False, 'required': ['property', 'kind'],
+                  'properties': {'property': _S, 'kind': _S}}
+
+        def ask(name, system, schema, blocks, empty):
+            try:
+                return call_json(model=self.cfg['model'], name=name, reasoning_effort=self.cfg['effort'], schema=schema,
+                                 system=system.replace('{domain}', self.cfg['domain']) + known, content=blocks,
+                                 cache_dir=self.cache / 'explain')
+            except AuthError:
+                raise
+            except Exception:  # one failed explanation does not stop the screen
+                return empty
+
+        def one(r):
+            p = self.pairs[r['pid']]
+            blocks = [text('Request:\n' + p['task'][:1500])]
+            for lab, side in (('A (chosen)', 'winner'), ('B', 'loser')):
+                blocks.append(text(f'Output {lab}:' + (f"\n{p[side]['content'][:4000]}" if p[side].get('content') else '')))
+                blocks += [image(path, 768) for path in p[side].get('images', [])[:2]]
+            return ask('explain', EXPLAIN, schema, blocks, {})
+        k = self.cfg['explain_sets']
+        if k > 1:  # set-level contrast: the chosen outputs of k pairs against their counterparts, as two sets
+            sschema = {'type': 'object', 'additionalProperties': False, 'required': ['signatures'], 'properties': {
+                'signatures': {'type': 'array', 'maxItems': 3, 'items': schema}}}
+
+            def chunk(rs):
+                blocks = []
+                for lab, side in (('SET A (chosen)', 'winner'), ('SET B (not chosen)', 'loser')):
+                    blocks.append(text(lab + ':'))
+                    for i, r in enumerate(rs):
+                        p = self.pairs[r['pid']]
+                        blocks.append(text(f'{lab[:5]} #{i + 1} - request: {p["task"][:200]}' +
+                                           (f"\n{p[side]['content'][:1500]}" if p[side].get('content') else '')))
+                        blocks += [image(path, 384) for path in p[side].get('images', [])[:1]]
+                return ask('explain_sets', EXPLAIN_SETS, sschema, blocks, {}).get('signatures', [])
+            with ThreadPoolExecutor(min(self.cfg['workers'], 32)) as ex:
+                return [x for g in ex.map(chunk, [rows[i:i + k] for i in range(0, len(rows), k)]) for x in g]
+        with ThreadPoolExecutor(min(self.cfg['workers'], 64)) as ex:
+            return list(ex.map(one, rows))
+
+    def fixes(self, t, W, name, spec, strengths=(0.25, 0.5, 1.0)):
+        """Decisions a screened distinction fixes when added to program W as a linear rule of strength u: u and the
+        favoured side are chosen together on FIT by net decisions fixed (people may favour the opposite of what was
+        proposed); reported on FIT with a one-sided sign test, and on CHECK at that u."""
+        def net(tab, u):
+            C = W.copy()
+            C.rules.append({'field': name, 'when': None, 'utilities': _q_util(spec if u > 0 else _flipped(spec), abs(u))})
+            v0, v1 = tab.values(tab.margins(W), self.cfg['tie']), tab.values(tab.margins(C), self.cfg['tie'])
+            return int((v1 - v0 > 1e-9).sum()), int((v1 - v0 < -1e-9).sum())
+        best = max(list(strengths) + [-u for u in strengths], key=lambda u: (lambda b, w: b - w)(*net(t['fit'], u)))
+        bf, wf = net(t['fit'], best)
+        bc, wc = net(t['check'], best)
+        return {'u': abs(best), 'direction': 1 if best > 0 else -1, 'net_fit': bf - wf, 'fixed_fit': bf, 'broken_fit': wf,
+                'p_fit': round(sign_test(bf, wf), 4), 'net_check': bc - wc, 'fixed_check': bc, 'broken_check': wc}
+
+    def aggregate(self, state, d, t, W, s):
+        """The pooled distinctions added with EQUAL strength (each a linear rule over its answers, its favoured side as
+        learned on FIT, one common strength u fitted on FIT): many weak signals add up, and one parameter for all of
+        them does not overfit the way a strength per field does."""
+        self.add_pool(state)
+        t.update(self.tables())
+        for x in state['pool']:
+            x['tries'] += 1
+            x['aggregated'] = True
+        pool = [x for x in state['pool'] if x['field'] in self.ev.fields]
+
+        def with_u(u):
+            C = W.copy()
+            for x in pool:
+                spec = self.ev.fields[x['field']]
+                if x.get('favored'):
+                    spec = {**spec, 'favored': x['favored']}
+                C.rules = [r for r in C.rules if r['field'] != x['field']] + [
+                    {'field': x['field'], 'when': None, 'utilities': _q_util(spec, u)}]
+            return C
+        best = max((0.1, 0.25, 0.5, 1.0, 2.0), key=lambda u: t['fit'].mean_value(with_u(u), self.cfg['tie']))
+        C = with_u(best)
+        moved, n = self.moved(t['check'], W, C, d['class'])
+        return ({'step': s, 'kind': 'aggregate', 'hypothesis': f'{len(pool)} pooled distinctions, equal strength',
+                 'change': {'kind': 'aggregate', 'fields': [x['field'] for x in pool], 'strength': best},
+                 'implementation': {'passed': True, 'moved_share': round(moved, 3), 'direction_pairs_on_check': n}}, C)
+
+    def add_pool(self, state):
+        """Put the pooled distinctions' groups back into the evaluator (observations are cached), each group once."""
+        have = {g['name'] for g in self.ev.spec['groups']}
+        groups = []
+        for x in state['pool']:
+            if x['group']['name'] not in have:
+                have.add(x['group']['name'])
+                groups.append(x['group'])
+        self.ev.spec['groups'] += groups
+        if groups:
+            self.collect(self.parts['fit'] + self.parts['check'], groups=[g['name'] for g in groups])
+        return [x['field'] for x in state['pool']]
 
     def drop_unused(self, *progs):
         """Remove added observation groups that no kept version uses."""

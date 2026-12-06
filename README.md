@@ -93,6 +93,30 @@ python scripts/evolve.py --seed configs/t2i_seed.json --pairs runs/mining/pairs.
 
 EvalOpt splits pairs by task so that fitting scoring utilities (FIT), checking corrections (CHECK), and selecting the best version (CONFIRM) use separate tasks. `--fit`, `--check` and `--confirm` default to 1500 / 1000 / 1500 pairs. For smaller datasets, reduce these sizes while keeping enough comparisons in each split for its tests. `--steps` sets the total attempt budget; `--max-steps` limits attempts per direction.
 
+### Screen and accumulate new questions
+
+Corrections one at a time stop paying off once each remaining property moves only a few decisions: a single change of under a point cannot be told apart from judge noise. Screening finds many such properties and weighs them together:
+
+```bash
+# continue from the evolved evaluator; N = number of entries in "validations" of runs/t2i/state.json
+python scripts/evolve.py --seed runs/t2i/final.json --pairs runs/mining/pairs.jsonl --out runs/t2i_screen \
+  --screen 2 --no-profile --prior-validations N
+python scripts/trim.py --evaluator runs/t2i_screen/final.json --out runs/t2i_screen/trimmed.json
+```
+
+Use the same pairs and split sizes as the earlier run, so that CONFIRM stays the same split and `--prior-validations` counts the selections already made on it.
+
+1. **Explain many errors.** The agent explains `--screen-explain` (default 300) FIT pairs the evaluator gets wrong, one pair at a time: what about the preferred output people chose, as something a judge could see in that output alone.
+2. **Write candidate questions.** The agent groups the explanations into kinds and writes `--screen-size` (default 24) questions, at least half about the most frequent kinds. A question is a three-level quality (`low / medium / high`) or a yes/no check about one output.
+3. **Keep the ones that fix decisions.** The judge answers all candidates on FIT and CHECK in one call per output. Each question is added to the current program on its own; which answer people favour and how strongly are chosen on FIT, not taken from the proposal. It joins the pool if the decisions it fixes outnumber those it breaks on FIT (sign test, `--screen-p`) and again on CHECK.
+4. **Weigh the pool together.** Once `--pool-min` new questions are pooled, they are added with one common strength fitted on FIT, so many weak questions add up without a separate weight to overfit each. The aggregate is checked on CHECK and validated on CONFIRM like any other change.
+
+The agent sees every question screened so far, how often the judge gave each answer, and the decisions it fixed, so later screens rewrite saturated or vague questions. `--resume-from` carries the pool and the screening record from an earlier run (for a further screening run, start from its `final.json` and pass its `state.json`). `--explain-from uncertain` explains the pairs the evaluator is least sure about instead of its errors, `--explain-sets k` explains sets of k pairs at once, and `--explain-aware` shows the explainer the fields already in use.
+
+`scripts/trim.py` keeps the seed's questions and only the added questions the program scores, asked in one call per output; check it with `scripts/evaluate.py` before you use it. Each screen costs about `--screen-explain` explanation calls, one screening call and one judge call per FIT and CHECK output.
+
+In our experiments, screening and aggregation improved held-out accuracy by about 3 points on a text-to-image preference set (two accumulated steps) and by about 2 points on web-page generation; these gains were confirmed on held-out test pairs.
+
 ### Evaluate on held-out pairs
 
 ```bash
@@ -174,6 +198,7 @@ The search is the same depth-first loop; these parts were added or tightened:
 - **Implementation check.** A blind second reader, who sees both outputs but not which one was preferred, re-reads the cited examples; the judge must agree with it. When the judge, seeing one output at a time, puts two outputs at the same level that the blind reader separates, the check reports that the scale saturates at that level, so the agent can split the level instead of dropping the idea.
 - **Validation.** Each further selection on the same CONFIRM split must clear a stricter threshold, so that comparing many candidates against one validation set does not select a lucky one (`--no-spend` keeps one fixed threshold).
 - **Labels only.** Evolution uses which output was preferred, not the vote shares.
+- **Screening and accumulation.** Explanations of many errors lead candidate questions; questions that fix decisions on their own are pooled and weighed together with one strength (see above).
 - **Images and text.** When a candidate has both images and text (for example a web page's screenshots and its source), the judge sees both.
 
 ## Project Structure
@@ -184,10 +209,10 @@ evalopt/
   program.py             # Preference program and its utility shapes
   mining.py              # Disagreement-based selection, blinded annotation and adjudication
   directions.py          # Error classes, residual report, field quality, association test, rule fitting
-  evolve.py              # Depth-first evolution: directions, checks, W / R / B, lessons, validation
+  evolve.py              # Depth-first evolution: directions, checks, W / R / B, lessons, screening, validation
   data.py                # Pairs, task-disjoint splits, metric, bootstrap and sign test
   llm.py                 # OpenAI-compatible JSON-schema client with an on-disk cache
-scripts/                 # mine.py, evolve.py, evaluate.py
+scripts/                 # mine.py, evolve.py, evaluate.py, trim.py
 configs/                 # Seed evaluator for text-to-image and an example mining config
 docs/                    # Paper overview and figures
 tests/                   # Offline tests with a simulated model

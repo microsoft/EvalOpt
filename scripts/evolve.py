@@ -38,13 +38,32 @@ def main():
     ap.add_argument('--domain', default='text-to-image',
                     help='the kind of outputs, e.g. text-to-image, webpage, slides, summarization')
     ap.add_argument('--workers', type=int, default=64, help='parallel judge calls')
+    ap.add_argument('--screen', type=int, default=0,
+                    help='screening directions: each writes candidate questions, keeps those that fix decisions (pool)')
+    ap.add_argument('--screen-size', type=int, default=24, help='candidate questions per screening direction')
+    ap.add_argument('--screen-explain', type=int, default=300,
+                    help='FIT pairs explained one by one to lead the screener (0: none)')
+    ap.add_argument('--explain-from', choices=['errors', 'uncertain', 'random'], default='errors',
+                    help="which FIT pairs to explain: the program's errors, its least certain pairs, or a random sample")
+    ap.add_argument('--explain-sets', type=int, default=0,
+                    help='explain sets of this many pairs at once instead of single pairs (0 or 1: single pairs)')
+    ap.add_argument('--explain-aware', action='store_true',
+                    help='show the explainer what the program already records')
+    ap.add_argument('--screen-p', type=float, default=.05, help='FIT sign-test level a pooled question must clear')
+    ap.add_argument('--pool-min', type=int, default=2, help='new pooled questions that open an aggregate direction')
+    ap.add_argument('--resume-from', default=None,
+                    help="an earlier run's state.json: carry over its pool and screening record")
     a = ap.parse_args()
+    prev = json.loads(Path(a.resume_from).read_text()) if a.resume_from else {}
     exclude = set().union(*[set(json.loads(Path(p).read_text())) for p in a.exclude]) if a.exclude else set()
     ev = Evolver(Evaluator.load(a.seed), load_pairs(a.pairs), a.out, fit=a.fit, check=a.check, confirm=a.confirm,
                  steps=a.steps, max_steps=a.max_steps, max_repairs=a.max_repairs, tie=a.tie, confirm_z=a.confirm_z,
                  min_gain=a.min_gain, profile=not a.no_profile, prior_validations=a.prior_validations,
                  spend=not a.no_spend, exclude=exclude, model=a.model, effort=a.effort, domain=a.domain,
-                 workers=a.workers).run()
+                 workers=a.workers, screen=a.screen, screen_size=a.screen_size, screen_explain=a.screen_explain,
+                 explain_from=a.explain_from, explain_sets=a.explain_sets, explain_aware=a.explain_aware,
+                 screen_p=a.screen_p, pool_min=a.pool_min, pool_init=prev.get('pool', []),
+                 screened_init=prev.get('screened', [])).run()
     print('final evaluator:', Path(a.out) / 'final.json')
     print(ev.program.report())
 

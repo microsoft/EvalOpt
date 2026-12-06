@@ -102,6 +102,17 @@ In the first row, scores are still recorded, but they do not determine whether t
 
 A direction also ends when it is sufficiently developed, no useful implementation step remains, or the controller's rejection or resource limit is reached.
 
+### 2.5 Screening and Accumulating Weak Signals
+
+After the large errors are corrected, many remaining properties each change only a few decisions. A single such correction cannot be told apart from judge noise, so a direction-by-direction search stops finding them. Screening collects them instead:
+
+1. **Explain many errors.** The agent explains a few hundred training pairs the evaluator gets wrong, one at a time, naming what about the preferred output people chose — something a judge could see in that output alone.
+2. **Write candidate questions by kind.** The explanations are grouped into kinds, and at least half of the candidate questions address the most frequent kinds. Holistic qualities (overall finish, composition, how capable the process that made the output looks) are asked on three levels; local checks are yes/no.
+3. **Keep a question only if it fixes decisions.** Each question is added to the current evaluator on its own. Which answer people favour is learned from the data, not taken from the proposal: explanations drawn from errors often name the reverse. A question is pooled only if the decisions it fixes clearly outnumber those it breaks on the fitting split and again on the checking split. Precision alone is not enough; a question that mostly agrees with existing fields fixes nothing.
+4. **Weigh the pool with one strength.** Pooled questions enter together with one common strength, so they add up without a separate weight for each to overfit. The aggregate is validated like any other revision.
+
+The agent sees every question screened so far, how often the judge gave each answer, and how many decisions it fixed, so later screens rewrite saturated or vague questions. A trimmed evaluator keeps only the questions the program scores.
+
 ## 3. Evaluation Agreement
 
 ### 3.1 Metric and Task Scope

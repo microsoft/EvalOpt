@@ -551,3 +551,195 @@ def test_a_new_profile_direction_opens_after_the_program_gains_a_field(monkeypat
     state['directions'] = [d1]
     B2 = Program(B.rules + [{'field': 'noise', 'when': None, 'utilities': {'a': 1, 'b': 0}}])
     assert e.open_direction(state, e.tables(), B2, 3)['class']['kind'] == 'profile'  # gained a field: re-weigh all
+
+
+# ---------------------------------------------------------------------- screening and accumulation
+def screening_model(questions, seen=None):
+    """A fake model whose screener proposes the given questions; the judge answers 'quality' questions from the
+    candidate's hidden quality (q=2 -> yes / high) and the others at random."""
+    def model(**kw):
+        if kw.get('name') == 'explain':
+            return {'property': 'higher quality', 'kind': 'quality'}
+        if kw.get('name') == 'screen':
+            if seen is not None:
+                seen.append(kw)
+            return {'what_fixing_ones_share': 'p', 'questions': questions}
+        props = kw['schema'].get('properties', {})
+        if any(k.startswith('s') and '_' in k for k in props):
+            cand = next(b['text'] for b in kw['content'] if b['type'] == 'text' and b['text'].startswith('Candidate:'))
+            out = {}
+            for k in props:
+                line = next(x for x in kw['system'].splitlines() if x.startswith(f'- {k}:'))
+                q2 = cand.split('q=')[1][0] == '2'
+                if 'quality' not in line:
+                    out[k] = random.Random(cand + k).choice(props[k]['enum'][:2])
+                elif 'low, medium or high' in line:
+                    out[k] = 'high' if q2 else 'low'
+                else:
+                    out[k] = 'yes' if q2 else 'no'
+            return out
+        return fake(**kw)
+    return model
+
+
+def screening_evolver(monkeypatch, tmp_path, questions, seen=None, **kw):
+    for mod in (evm, evo):
+        monkeypatch.setattr(mod, 'call_json', screening_model(questions, seen))
+    spec = json.loads(json.dumps(SPEC))
+    spec['groups'][0]['fields'].pop('quality')
+    e = evo.Evolver(Evaluator(spec), world(800), tmp_path, fit=300, check=200, confirm=250, workers=4,
+                    **{'screen': 1, 'screen_size': len(questions), 'screen_explain': 0, **kw})
+    e.collect(list(e.pairs.values()))
+    return e
+
+
+def test_screening_pools_distinctions_that_fix_decisions(monkeypatch, tmp_path):
+    seen = []
+    e = screening_evolver(monkeypatch, tmp_path, [{'question': 'Is the quality high?', 'favored': 'yes', 'scale': 'yes_no'},
+                                                  {'question': 'Is it blue?', 'favored': 'yes', 'scale': 'yes_no'}], seen)
+    state = {'directions': [{'id': 'd1', 'class': {'kind': 'profile'}, 'status': 'closed', 'attempts': []}],
+             'pool': [], 'screened': [], 'validations': []}
+    d = e.open_direction(state, e.tables(), e.ev.program, 2)
+    assert d['class']['kind'] == 'screen'
+    rec = e.screen(state, d, e.tables(), e.ev.program, 2)
+    by = {x['question']: x for x in rec['screened']}
+    q = by['Is the quality high?']
+    assert q['pooled'] and q['net_fit'] > 0 and q['p_fit'] < .05 and q['net_check'] > 0 and q['direction'] == 1
+    assert not by['Is it blue?']['pooled'] and [x['field'] for x in state['pool']] == rec['pooled']
+    assert set(q['answers_pct']) == {'yes', 'no'}
+    assert 'pooled' in evo.reading(rec) and 'does not agree' not in evo.reading(rec)
+    # the screener sees example errors; the screening record outlives the pool and is carried by a resumed run
+    assert any(b['type'] == 'text' and b['text'].startswith('{"example": 0') for b in seen[0]['content'])
+    assert 'net_decisions_fixed' in seen[0]['system'] and len(state['screened']) == 2
+    e2 = evo.Evolver(Evaluator(json.loads(json.dumps(e.ev.spec))), world(800), tmp_path / 'b', fit=300, check=200,
+                     confirm=250, workers=4, screen=2, screen_size=2, screen_explain=0, screened_init=state['screened'])
+    e2.collect(list(e2.pairs.values()))
+    st2 = {'directions': [], 'pool': [], 'validations': [], 'screened': list(e2.screened_init)}
+    e2.screen(st2, {'id': 'd9', 'class': {'kind': 'screen', 'when': None}}, e2.tables(), e2.ev.program, 1)
+    ctx = json.loads(seen[-1]['content'][0]['text'])
+    assert [x['distinction'] for x in ctx['found_fixing_decisions']] == ['Is the quality high?']
+    assert 'Is it blue?' in [x['question'] for x in ctx['screened_not_kept']]
+
+
+def test_screening_learns_the_favoured_side_from_data(monkeypatch, tmp_path):
+    e = screening_evolver(monkeypatch, tmp_path, [{'question': 'Is the quality high?', 'favored': 'no',
+                                                   'scale': 'yes_no'}])  # the proposal names the wrong side
+    state = {'directions': [], 'pool': [], 'screened': [], 'validations': []}
+    rec = e.screen(state, {'id': 'd1', 'class': {'kind': 'screen', 'when': None}}, e.tables(), e.ev.program, 1)
+    assert rec['screened'][0]['direction'] == -1 and rec['screened'][0]['pooled']
+    pooled = state['pool'][0]
+    assert pooled['favored'] == 'yes' and pooled['group']['fields'][pooled['field']]['favored'] == 'no'  # group as observed
+
+
+def test_screen_explains_many_errors_first(monkeypatch, tmp_path):
+    seen = []
+    e = screening_evolver(monkeypatch, tmp_path, [{'question': 'Is the quality high?', 'favored': 'yes', 'scale': 'yes_no'}],
+                          seen, screen_explain=30)
+    e.screen({'directions': [], 'pool': [], 'screened': [], 'validations': []},
+             {'id': 'd1', 'class': {'kind': 'screen', 'when': None}}, e.tables(), e.ev.program, 1)
+    ctx = json.loads(seen[0]['content'][1]['text'])['explanations_of_errors']
+    assert ctx['n_explained'] == 30 and ctx['explanations'][0] == 'quality: higher quality'
+
+
+def test_a_failed_explanation_is_skipped_but_an_auth_error_stops_the_run(monkeypatch, tmp_path):
+    error = {'now': RuntimeError('timeout')}
+
+    def model(**kw):
+        if kw.get('name') == 'explain':
+            raise error['now']
+        return fake(**kw)
+    for mod in (evm, evo):
+        monkeypatch.setattr(mod, 'call_json', model)
+    e = evo.Evolver(Evaluator(json.loads(json.dumps(SPEC))), world(200), tmp_path, fit=100, check=50, confirm=50,
+                    workers=2)
+    e.collect(list(e.pairs.values()))
+    rows = e.stratified_errors(e.tables()['fit'], e.ev.program, {'kind': 'screen', 'when': None}, 's')[:2]
+    assert e.explain_errors(rows) == [{}, {}]
+    error['now'] = evo.AuthError('no key')
+    try:
+        e.explain_errors(rows)
+        raise AssertionError('an auth error must stop the run')
+    except evo.AuthError:
+        pass
+
+
+def test_aware_and_set_level_explanations(monkeypatch, tmp_path):
+    calls = []
+
+    def model(**kw):
+        if kw.get('name') in ('explain', 'explain_sets'):
+            calls.append(kw)
+            return ({'property': 'p', 'kind': 'k'} if kw['name'] == 'explain' else
+                    {'signatures': [{'property': 'p', 'kind': 'k'}, {'property': 'q', 'kind': 'k2'}]})
+        return fake(**kw)
+    for mod in (evm, evo):
+        monkeypatch.setattr(mod, 'call_json', model)
+    prog = Program.from_json({'rules': [{'field': 'quality', 'when': None, 'utilities': {'0': -1, '1': 0, '2': 1}}]})
+    e = evo.Evolver(Evaluator(json.loads(json.dumps(SPEC))), world(200), tmp_path, fit=100, check=50, confirm=50,
+                    workers=2, explain_aware=True)
+    e.collect(list(e.pairs.values()))
+    rows = e.stratified_errors(e.tables()['fit'], e.ev.program, {'kind': 'screen', 'when': None}, 's')[:8]
+    e.explain_errors(rows[:2], prog)
+    assert 'ALREADY records' in calls[0]['system'] and '0 low .. 2 high' in calls[0]['system']
+    e.cfg['explain_sets'], calls[:] = 4, []
+    out = e.explain_errors(rows)
+    assert len(calls) == 2 and len(out) == 4 and out[0]['kind'] == 'k'
+
+
+def test_screened_questions_are_linear_from_worst_to_best():
+    s3 = {'scale': 'three_level', 'favored': 'high'}
+    assert evo._q_order(s3) == ['low', 'medium', 'high']
+    assert evo._q_util(s3, 1.0) == {'low': -1.0, 'medium': 0.0, 'high': 1.0}
+    assert evo._q_util({'favored': 'no'}, .5) == {'yes': -.5, 'no': .5}
+    assert evo._q_order(evo._flipped(s3)) == ['high', 'medium', 'low']
+
+
+def test_the_pool_is_aggregated_with_one_strength_checked_and_validated(monkeypatch, tmp_path):
+    e = screening_evolver(monkeypatch, tmp_path, [{'question': 'Is the quality high?', 'favored': 'no', 'scale': 'yes_no'},
+                                                  {'question': 'How high is the quality?', 'favored': 'yes',
+                                                   'scale': 'three_level'}], pool_min=2, profile=False)
+    state = {'directions': [], 'pool': [], 'screened': [], 'validations': []}
+    d = e.open_direction(state, e.tables(), e.ev.program, 1)
+    rec = e.screen(state, d, e.tables(), e.ev.program, 1)
+    assert len(rec['pooled']) == 2
+    e.drop_unused(e.ev.program)  # the screening group leaves the evaluator; the pool keeps it
+    d = e.open_direction(state, e.tables(), e.ev.program, 2)
+    assert d['class']['kind'] == 'aggregate'  # also without a profile direction
+    rec, C = e.aggregate(state, d, e.tables(), e.ev.program, 2)
+    assert sorted(rec['change']['fields']) == sorted(x['field'] for x in state['pool'])
+    assert len({g['name'] for g in e.ev.spec['groups']}) == len(e.ev.spec['groups'])  # one group, added once
+    us = [next(r for r in C.rules if r['field'] == f)['utilities'] for f in rec['change']['fields']]
+    assert us[0]['yes'] > us[0]['no'] and us[1]['high'] > us[1]['low']  # the favoured side learned on FIT
+    assert {max(u.values()) for u in us} == {rec['change']['strength']}  # one common strength
+    assert e.effectiveness(e.tables()['check'], e.ev.program, C, d['class'])['verdict'] == 'passed'
+
+
+def test_a_screening_run_installs_its_pool_after_validation(monkeypatch, tmp_path):
+    e = screening_evolver(monkeypatch, tmp_path, [{'question': 'Is the quality high?', 'favored': 'yes', 'scale': 'yes_no'},
+                                                  {'question': 'How high is the quality?', 'favored': 'yes',
+                                                   'scale': 'three_level'}], pool_min=2, profile=False, steps=2)
+    ev = e.run()
+    state = json.loads((tmp_path / 'state.json').read_text())
+    assert [x['class']['kind'] for x in state['directions']] == ['screen', 'aggregate']
+    assert state['validations'][0]['selected'] and {r['field'] for r in ev.program.rules} == set(
+        state['directions'][1]['attempts'][0]['change']['fields'])
+    assert state['pool'] == []  # installed distinctions leave the pool
+    final = json.loads((tmp_path / 'final.json').read_text())
+    assert any(g['name'].startswith('g_screen_') for g in final['groups'])
+
+
+def test_a_trimmed_evaluator_keeps_the_seed_and_only_the_scored_added_questions():
+    spec = json.loads(json.dumps(SPEC))
+    spec['groups'] += [{'name': 'g_screen_a', 'fields': {'sa_0': {'definition': 'x', 'values': ['no', 'yes']},
+                                                        'sa_1': {'definition': 'y', 'values': ['no', 'yes']}}},
+                       {'name': 'g_screen_b', 'fields': {'sb_0': {'definition': 'z', 'values': ['no', 'yes']}}}]
+    spec['program'] = {'rules': [{'field': 'quality', 'when': None, 'utilities': {'0': -1, '2': 1}},
+                                 {'field': 'sa_1', 'when': None, 'utilities': {'no': -1, 'yes': 1}},
+                                 {'field': 'sb_0', 'when': None, 'utilities': {'no': -1, 'yes': 1}}]}
+    ev = Evaluator(spec)
+    tr = ev.trimmed()
+    assert [g['name'] for g in tr.spec['groups']] == ['base', 'g_scored']
+    assert tr.spec['groups'][0] == SPEC['groups'][0] and set(tr.spec['groups'][1]['fields']) == {'sa_1', 'sb_0'}
+    assert tr.program.to_json() == ev.program.to_json()
+    spec['retired'] = ['noise', 'sa_0']  # a retired seed field stays retired; a dropped one is forgotten
+    assert Evaluator(spec).trimmed().spec['retired'] == ['noise']
