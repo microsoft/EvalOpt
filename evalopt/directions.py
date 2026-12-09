@@ -1,11 +1,7 @@
 """Problems of an evaluator and statistics of a change - all from cached observations, without model calls.
 
-  diagnose     error classes of the current program:
-               field     an observation field (optionally within a task-sheet condition): on the pairs where its values
-                         differ, how much value would be gained if the field decided them in its better direction
-                         (gain_max), the class size and the raters' agreement with that direction (oracle);
-               residual  the pairs of a task-sheet condition that the program decides wrongly or ties, with how many of
-                         them no field separates (gain_max = the value lost on them).
+  diagnose     error classes of the current program: the pairs of a task-sheet condition that it decides wrongly or
+               ties, with how many of them no field separates (gain_max = the value lost on them).
   quality      per observation field: how often it separates the two candidates and how often people agree with its
                better level, overall and for adjacent vs. distant levels.
   association  do raters follow a field beyond what the program already decides? (Cochran-Mantel-Haenszel test,
@@ -80,52 +76,23 @@ def people_sign(row):
     return 1 if row['share'] is None or row['share'] >= .5 else -1
 
 
-def diagnose(table, prog, fields, sheet_fields, tie=0.0, min_n=40, top=10):
-    """Field classes (largest gain_max first, `top` of them) and residual classes (largest lost value first)."""
+def diagnose(table, prog, fields, sheet_fields, tie=0.0, min_n=40):
+    """Error classes (largest lost value first): per task-sheet condition, the pairs the program decides wrongly or ties."""
     m = table.margins(prog)
     cur = table.values(m, tie)
-    classes, residual = [], []
+    residual = []
     for cond in conditions(sheet_fields, table, min_n):
         idx = [i for i, r in enumerate(table.rows) if Program.applies({'when': cond}, r['sheet'])]
         bad = [i for i in idx if m[i] * people_sign(table.rows[i]) <= tie]
-        # (a condition holding for nearly all pairs would repeat the unconditional residual class)
+        # (a condition holding for nearly all pairs would repeat the unconditional class)
         if len(bad) >= min_n and (cond is None or len(idx) <= .7 * len(table)):
             same = sum(all(table.rows[i]['w'].get(f) == table.rows[i]['l'].get(f) for f in fields) for i in bad)
             lost = sum(value(people_sign(table.rows[i]), table.rows[i]['share']) - cur[i] for i in bad)
             residual.append({'field': None, 'when': cond, 'kind': 'residual', 'value': None, 'direction': None,
                              'n': len(idx), 'wrong_or_tied': len(bad), 'no_field_differs': same,
                              'current': round(float(np.mean(cur[idx])), 3), 'gain_max': round(float(lost), 1)})
-        for f, spec in fields.items():
-            keys = ([('higher', None)] if spec.get('ordered') else [('is', v) for v in spec['values']])
-            for kind, val in keys:
-                gains, agree, n = [], [], 0
-                for i in idx:
-                    r = table.rows[i]
-                    if kind == 'higher':
-                        a, b = _level(spec, r['w'].get(f)), _level(spec, r['l'].get(f))
-                        if a is None or b is None or a == b:
-                            continue
-                        d = 1 if a > b else -1
-                    else:
-                        a, b = r['w'].get(f) == val, r['l'].get(f) == val
-                        if a == b:
-                            continue
-                        d = 1 if a else -1
-                    n += 1
-                    agree.append(value(d, r['share']))
-                    gains.append((value(d, r['share']), cur[i]))
-                if n < min_n:
-                    continue
-                o = st.mean(agree)
-                sign = 1 if o >= .5 else -1  # the better direction of this field in this class
-                g = sum((x if sign > 0 else 1 - x) - c for x, c in gains)
-                classes.append({'field': f, 'when': cond, 'kind': kind, 'value': val,
-                                'direction': 'up' if sign > 0 else 'down', 'n': n,
-                                'oracle': round(max(o, 1 - o), 3), 'current': round(st.mean(c for _, c in gains), 3),
-                                'gain_max': round(g, 1)})
-    classes.sort(key=lambda c: -c['gain_max'])
     residual.sort(key=lambda c: -c['gain_max'])
-    return classes[:top] + residual
+    return residual
 
 
 def quality(table, fields, min_n=20):
@@ -159,15 +126,8 @@ def quality(table, fields, min_n=20):
 
 
 def in_class(row, cls, fields):
-    if not Program.applies({'when': cls.get('when')}, row['sheet']):
-        return False
-    if cls['kind'] in ('residual', 'profile', 'aggregate', 'screen'):  # all pairs of the class's condition
-        return True
-    f = cls['field']
-    if cls['kind'] == 'higher':
-        a, b = _level(fields[f], row['w'].get(f)), _level(fields[f], row['l'].get(f))
-        return a is not None and b is not None and a != b
-    return (row['w'].get(f) == cls['value']) != (row['l'].get(f) == cls['value'])
+    """Whether a pair belongs to a direction's class: the pairs of its task-sheet condition (all pairs without one)."""
+    return Program.applies({'when': cls.get('when')}, row['sheet'])
 
 
 def fit_rule(table, prog, field, spec, when=None, tier=None, scales=(1.0, 2.0, 4.0), tie=0.0, drop=(), keep=None,

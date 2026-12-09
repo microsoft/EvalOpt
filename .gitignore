@@ -451,6 +451,7 @@ FodyWeavers.xsd
 !/scripts/evaluate.py
 !/scripts/mine.py
 !/scripts/trim.py
+!/scripts/refine.py
 !/configs/
 !/configs/t2i_seed.json
 !/configs/mining.example.json

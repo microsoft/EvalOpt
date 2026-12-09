@@ -40,6 +40,11 @@ def _hash(*parts):
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
+def _task(item):
+    """The task as it travels with a pair: its text and, for tasks that come with images, those images."""
+    return {'task': item['task'], **({'task_images': item['task_images']} if item.get('task_images') else {})}
+
+
 def pair_key(input_id, a, b):
     """The same two outputs of the same task, in either order."""
     return _hash(str(input_id), sorted([candidate_id(a), candidate_id(b)]))
@@ -52,7 +57,7 @@ def score_signals(pool, signals, cache_dir, workers=32):
       field      the level of one ordered observation field ("spec", "field"); higher is better unless the field's
                  direction is down
       python     a function ("callable"): (task, candidate) -> float"""
-    pairs = [{'pair_id': f'{it["input_id"]}:{i}', 'input_id': it['input_id'], 'task': it['task'], 'winner': c,
+    pairs = [{'pair_id': f'{it["input_id"]}:{i}', 'input_id': it['input_id'], **_task(it), 'winner': c,
               'loser': c} for it in pool for i, c in enumerate(it['candidates'])]
     out, evaluators = {}, {}
     for s in signals:
@@ -118,7 +123,7 @@ def select(pool, signals, scores, budget, anchor_share=.2, max_pairs_per_input=N
         for a, b in pairs[:max_pairs_per_input]:
             v = votes(it['input_id'], a, b, signals, scores)
             cands.append({'pair_key': pair_key(it['input_id'], a, b),
-                          'input_id': it['input_id'], 'task': it['task'], 'a': a, 'b': b,
+                          'input_id': it['input_id'], **_task(it), 'a': a, 'b': b,
                           'votes': dict(v), 'disagreement': disagreement(v)})
     n_anchor = round(budget * anchor_share)
     rng.shuffle(cands)
@@ -139,7 +144,7 @@ def annotation_tasks(selected, questions, seed=0):
             swap = rng.random() < .5
             qid = _hash(c['pair_key'], dim)[:16]
             first, second = (c['b'], c['a']) if swap else (c['a'], c['b'])
-            tasks.append({'question_id': qid, 'dimension': dim, 'question': q, 'task': c['task'],
+            tasks.append({'question_id': qid, 'dimension': dim, 'question': q, **_task(c),
                           'A': first, 'B': second})
             key[qid] = {'pair_key': c['pair_key'], 'dimension': dim, 'swapped': swap}
     return tasks, key
@@ -190,7 +195,7 @@ def to_pairs(selected, key, labels, dimension='overall'):
             continue
         c = by_pair[k['pair_key']]
         w, l = (c['a'], c['b']) if lab['side'] == 'a' else (c['b'], c['a'])
-        out.append({'pair_id': k['pair_key'][:16], 'input_id': c['input_id'], 'task': c['task'], 'winner': w,
+        out.append({'pair_id': k['pair_key'][:16], 'input_id': c['input_id'], **_task(c), 'winner': w,
                     'loser': l, 'human_share': lab['share'], 'anchor': c['anchor']})
     return out
 

@@ -79,6 +79,17 @@ def _candidate_blocks(candidate, side=None):
     return blocks
 
 
+TASK_PX = 1024  # resolution of task images (e.g. the image to caption, the screenshot to reproduce)
+
+
+def _task_blocks(task, images=(), chars=3000):
+    """The task as the judge sees it: its text and, for tasks that come with images, those images."""
+    blocks = [text('Task:\n' + task[:chars])]
+    for i, path in enumerate(images or ()):
+        blocks += [text(f'Task image {i + 1}:'), image(path, TASK_PX)]
+    return blocks
+
+
 class Evaluator:
     def __init__(self, spec):
         self.spec = json.loads(json.dumps(spec))
@@ -134,26 +145,26 @@ class Evaluator:
     def sheet_key(self):
         return _key(self.spec.get('model'), self.spec.get('effort'), SHEET_ROLE, self.spec['sheet'])
 
-    def sheet(self, task, cache_dir=None):
+    def sheet(self, task, cache_dir=None, images=()):
         sys_ = (SHEET_ROLE + '\nPurpose: ' + self.spec['sheet'].get('purpose', '') + '\n' +
                 _definitions(self.sheet_fields))
         cd = Path(cache_dir) / 'sheet' / self.sheet_key() if cache_dir else None
-        return self._call(sys_, _schema(self.sheet_fields), [text('Task:\n' + task[:4000])], cd)
+        return self._call(sys_, _schema(self.sheet_fields), _task_blocks(task, images, 4000), cd)
 
-    def observe_group(self, group, task, sheet, candidate, cache_dir=None):
+    def observe_group(self, group, task, sheet, candidate, cache_dir=None, task_images=()):
         sys_ = OBSERVE_ROLE + '\n' + _definitions(group['fields'])
-        content = [text('Task:\n' + task[:3000]), text('Shared task sheet:\n' + json.dumps(sheet, ensure_ascii=False)),
+        content = [*_task_blocks(task, task_images), text('Shared task sheet:\n' + json.dumps(sheet, ensure_ascii=False)),
                    *_candidate_blocks(candidate, group.get('view_px', self.spec.get('view_px')))]
         cd = Path(cache_dir) / 'obs' / _key(self.sheet_key(), group) if cache_dir else None
         return self._call(sys_, _schema(group['fields']), content, cd)
 
-    def observe(self, task, sheet, candidate, cache_dir=None):
+    def observe(self, task, sheet, candidate, cache_dir=None, task_images=()):
         out = {}
         for g in self.spec['groups']:
-            out.update(self.observe_group(g, task, sheet, candidate, cache_dir))
+            out.update(self.observe_group(g, task, sheet, candidate, cache_dir, task_images))
         return out
 
-    def explain(self, group, field, task, sheet, candidate, cache_dir=None):
+    def explain(self, group, field, task, sheet, candidate, cache_dir=None, task_images=()):
         """The judge's level for one field of one candidate with the visible evidence it relied on (for inspecting a
         field's implementation, not for scoring)."""
         spec = group['fields'][field]
@@ -162,7 +173,7 @@ class Evaluator:
         schema = {'type': 'object', 'additionalProperties': False, 'required': ['level', 'evidence'],
                   'properties': {'level': {'type': 'string', 'enum': list(spec['values'])},
                                  'evidence': {'type': 'string'}}}
-        content = [text('Task:\n' + task[:3000]), text('Shared task sheet:\n' + json.dumps(sheet, ensure_ascii=False)),
+        content = [*_task_blocks(task, task_images), text('Shared task sheet:\n' + json.dumps(sheet, ensure_ascii=False)),
                    *_candidate_blocks(candidate, group.get('view_px', self.spec.get('view_px')))]
         cd = Path(cache_dir) / 'explain' if cache_dir else None
         return self._call(sys_, schema, content, cd)
@@ -170,16 +181,45 @@ class Evaluator:
     def score(self, sheet, obs):
         return self.program.score(sheet, obs)
 
+    def critique(self, sheet, obs, top=5):
+        """What costs this output the most score: for each rule that applies, the utility it loses against the rule's
+        best level (summed per field), largest first - the field, its definition, the observed and the best level."""
+        lost = {}
+        for r in self.program.rules:
+            if not self.program.applies(r, sheet) or r['field'] not in obs:
+                continue
+            u = r['utilities']
+            best = max(u, key=u.get)
+            cost = (u[best] - u.get(obs[r['field']], 0.0)) * (1000.0 if r.get('tier') == 'decisive' else 1.0)
+            if cost > 1e-9:
+                x = lost.setdefault(r['field'], {'field': r['field'], 'observed': obs[r['field']], 'best': best, 'cost': 0.0})
+                x['cost'] += cost
+        fields = self.fields
+        items = sorted(lost.values(), key=lambda x: -x['cost'])[:top]
+        return [{**x, 'cost': round(x['cost'], 3), 'definition': fields.get(x['field'], {}).get('definition', '')}
+                for x in items]
+
+    @staticmethod
+    def critique_text(items, sheet=None):
+        """The critique as plain text for a reviser; with the task sheet, the task facts the definitions refer to."""
+        if not items:
+            return 'No weakness found: keep the output as it is unless something is clearly wrong.'
+        lines = [f"{i + 1}. {x['definition']} - this output: {x['observed']}; best: {x['best']}."
+                 for i, x in enumerate(items)]
+        if sheet:
+            lines.append('Task facts these refer to: ' + json.dumps(sheet, ensure_ascii=False))
+        return '\n'.join(lines)
+
     # ------------------------------------------------------------------ batch collection
     def collect(self, pairs, cache_dir, workers=64, groups=None):
         """{'sheets': {input_id: sheet}, 'obs': {output_key: observation}} for the pairs; failed calls are left out.
         groups: only these observation groups (others are not re-asked)."""
-        tasks = {input_id(p): p['task'] for p in pairs}
+        tasks = {input_id(p): (p['task'], tuple(p.get('task_images') or ())) for p in pairs}
 
         def sheet_one(item):
-            k, task = item
+            k, (task, images) = item
             try:
-                return k, self.sheet(task, cache_dir)
+                return k, self.sheet(task, cache_dir, images)
             except RuntimeError:
                 return k, None
         with ThreadPoolExecutor(workers) as ex:
@@ -189,15 +229,15 @@ class Evaluator:
             k = input_id(p)
             if k in sheets:
                 for side in ('winner', 'loser'):
-                    jobs.setdefault(output_key(k, p[side]), (p['task'], sheets[k], p[side]))
+                    jobs.setdefault(output_key(k, p[side]), (tasks[k], sheets[k], p[side]))
         use = [g for g in self.spec['groups'] if groups is None or g['name'] in groups]
 
         def obs_one(item):
-            cid, (task, sh, cand) = item
+            cid, ((task, images), sh, cand) = item
             out = {}
             for g in use:
                 try:
-                    out.update(self.observe_group(g, task, sh, cand, cache_dir))
+                    out.update(self.observe_group(g, task, sh, cand, cache_dir, images))
                 except RuntimeError:
                     return cid, None
             return cid, out

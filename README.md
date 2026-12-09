@@ -2,7 +2,7 @@
 
 *Optimize an evaluator for open-ended tasks from pairwise human preferences without changing model weights.*
 
-[![Project Page](https://img.shields.io/badge/Project-Page-2F80ED)](https://microsoft.github.io/EvalOpt/) [![Overview](https://img.shields.io/badge/Overview-docs-FF6B35)](docs/overview.md) [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.02431-b31b1b.svg)](https://arxiv.org/abs/2612.02431) [![Project Page](https://img.shields.io/badge/Project-Page-2F80ED)](https://microsoft.github.io/EvalOpt/) [![Overview](https://img.shields.io/badge/Overview-docs-FF6B35)](docs/overview.md) [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ## Overview
 
@@ -21,7 +21,7 @@ With this repo, you can:
 - **Evolve an evaluator:** start from a seed spec for your domain and labeled pairs, inspect the record of revisions and checks, and reuse the best validated spec from `final.json`.
 - **Evaluate on held-out tasks:** compare the seed and revised evaluators using vote-weighted agreement and accuracy, with bootstrap intervals.
 
-The [paper overview](docs/overview.md) reports results for 19 domains: structured visuals (slides, webpages, and slide decks), images and 3D, text generation (summarization, answering, translation, and dialogue), and automated research (research ideas, ablation plans, and review judgments). With a separate evaluator optimized for each domain, average agreement with human preferences on held-out comparisons rose from **61.5% for the seed evaluators to 69.6% with EvalOpt**, 5.5 points above the strongest baseline (GEPA).
+The [paper](https://arxiv.org/abs/2612.02431) ([overview](docs/overview.md)) reports results for 19 domains: structured visuals (slides, webpages, and slide decks), images and 3D, text generation (summarization, answering, translation, and dialogue), and automated research (research ideas, ablation plans, and review judgments). With a separate evaluator optimized for each domain, average agreement with human preferences on held-out comparisons rose from **61.5% for the seed evaluators to 69.6% with EvalOpt**, 5.5 points above the strongest baseline (GEPA).
 
 <p align="center">
   <img src="docs/overview-assets/03_main_results.png" alt="Results across 19 domains" width="860"/>
@@ -88,34 +88,31 @@ python scripts/mine.py ingest --out runs/mining --answers answers.jsonl
 The repository ships one example seed evaluator, `configs/t2i_seed.json`, for text-to-image tasks. The command below uses that example. For another domain, supply a seed spec in the same format and use `--domain` to name the kind of outputs you are evaluating.
 
 ```bash
-python scripts/evolve.py --seed configs/t2i_seed.json --pairs runs/mining/pairs.jsonl --out runs/t2i
+python scripts/evolve.py --seed configs/t2i_seed.json --pairs runs/mining/pairs.jsonl --out runs/t2i --discover 3
+python scripts/trim.py --evaluator runs/t2i/final.json --out runs/t2i/trimmed.json
 ```
 
-EvalOpt splits pairs by task so that fitting scoring utilities (FIT), checking corrections (CHECK), and selecting the best version (CONFIRM) use separate tasks. `--fit`, `--check` and `--confirm` default to 1500 / 1000 / 1500 pairs. For smaller datasets, reduce these sizes while keeping enough comparisons in each split for its tests. `--steps` sets the total attempt budget; `--max-steps` limits attempts per direction.
+EvalOpt splits pairs by task so that fitting (FIT), checking each change (CHECK) and selecting the best version (CONFIRM) use separate tasks. `--fit`, `--check` and `--confirm` default to 1500 / 1000 / 1500 pairs; reduce them for smaller datasets. `--steps` sets the total budget of steps, and `--discover K` lets each discover direction take K screens (recommended: 3). A screen costs about 300 explanation calls plus one judge call per pilot, FIT and CHECK output. `scripts/trim.py` keeps the seed's questions and the added questions the program scores, asked in one call per output; check it with `scripts/evaluate.py` before use.
 
-### Screen and accumulate new questions
+Results of single runs from a seed evaluator, on held-out test pairs (accuracy; gains in points with 95% input-clustered bootstrap intervals):
 
-Corrections one at a time stop paying off once each remaining property moves only a few decisions: a single change of under a point cannot be told apart from judge noise. Screening finds many such properties and weighs them together:
+| Domain | Seed → evolved | Gain |
+| --- | --- | --- |
+| Text-to-image | .567 → .678 | +10.5 [+8.9, +12.0] |
+| Web-page generation (screenshots + code) | .597 → .748 | +14.1 [+11.0, +17.2] |
+| Image captioning (the image is part of the task) | .684 → .742 | +6.6 [+4.2, +9.1] |
+| Web page from a screenshot (471 training pairs) | .709 → .709 | 0 |
+
+Each gain holds on a second held-out set, and rerunning web pages and captions on another task split (`--split-seed`) reproduces it within 3 points. With only a few hundred pairs, expect validation to keep the seed. An evolved evaluator learns what *these* raters prefer: the text-to-image evaluator scored 7–8 points below its seed on a benchmark whose raters care mostly about following the prompt, so evolve on preferences from the population you will evaluate for.
+
+### Critique-guided revision
 
 ```bash
-# continue from the evolved evaluator; N = number of entries in "validations" of runs/t2i/state.json
-python scripts/evolve.py --seed runs/t2i/final.json --pairs runs/mining/pairs.jsonl --out runs/t2i_screen \
-  --screen 2 --no-profile --prior-validations N
-python scripts/trim.py --evaluator runs/t2i_screen/final.json --out runs/t2i_screen/trimmed.json
+python scripts/refine.py --evaluator runs/caption/final.json --inputs outputs.jsonl --out revised.jsonl \
+  --cache runs/refine --domain "image caption"
 ```
 
-Use the same pairs and split sizes as the earlier run, so that CONFIRM stays the same split and `--prior-validations` counts the selections already made on it.
-
-1. **Explain many errors.** The agent explains `--screen-explain` (default 300) FIT pairs the evaluator gets wrong, one pair at a time: what about the preferred output people chose, as something a judge could see in that output alone.
-2. **Write candidate questions.** The agent groups the explanations into kinds and writes `--screen-size` (default 24) questions, at least half about the most frequent kinds. A question is a three-level quality (`low / medium / high`) or a yes/no check about one output.
-3. **Keep the ones that fix decisions.** The judge answers all candidates on FIT and CHECK in one call per output. Each question is added to the current program on its own; which answer people favour and how strongly are chosen on FIT, not taken from the proposal. It joins the pool if the decisions it fixes outnumber those it breaks on FIT (sign test, `--screen-p`) and again on CHECK.
-4. **Weigh the pool together.** Once `--pool-min` new questions are pooled, they are added with one common strength fitted on FIT, so many weak questions add up without a separate weight to overfit each. The aggregate is checked on CHECK and validated on CONFIRM like any other change.
-
-The agent sees every question screened so far, how often the judge gave each answer, and the decisions it fixed, so later screens rewrite saturated or vague questions. `--resume-from` carries the pool and the screening record from an earlier run (for a further screening run, start from its `final.json` and pass its `state.json`). `--explain-from uncertain` explains the pairs the evaluator is least sure about instead of its errors, `--explain-sets k` explains sets of k pairs at once, and `--explain-aware` shows the explainer the fields already in use.
-
-`scripts/trim.py` keeps the seed's questions and only the added questions the program scores, asked in one call per output; check it with `scripts/evaluate.py` before you use it. Each screen costs about `--screen-explain` explanation calls, one screening call and one judge call per FIT and CHECK output.
-
-In our experiments, screening and aggregation improved held-out accuracy by about 3 points on a text-to-image preference set (two accumulated steps) and by about 2 points on web-page generation; these gains were confirmed on held-out test pairs.
+The evaluator critiques each output (the observed levels that cost it the most score, with the task facts they refer to) and a generator revises it; `--same-length` asks the revision to keep the original length. Judged pairwise in both orders, revisions guided by evolved critiques beat those guided by seed critiques for image captions (67–85% across generators and length settings) and web pages (70–77%). Compare revisions pairwise: pointwise scores of revised outputs tend to bunch near the top.
 
 ### Evaluate on held-out pairs
 
@@ -137,7 +134,7 @@ Supply preference pairs as one JSON object per line. This example compares text-
 
 `human_share` is the share of raters who preferred the winner. It is optional; without it, the metric is accuracy. Evolution itself learns from the label only (which output was preferred); `human_share` is used only when evaluating with `scripts/evaluate.py`.
 
-Use `images` for a generated image or screenshots of a rendered page or slides. For a text output such as a summary, an answer, or source code, use `{"content": "..."}`. A candidate can include both `images` and `content`. A mining pool groups candidates by task: `{"input_id": ..., "task": ..., "candidates": [{"images": [...]}, ...]}`.
+Use `images` for a generated image or screenshots of a rendered page or slides. For a text output such as a summary, an answer, or source code, use `{"content": "..."}`. A candidate can include both `images` and `content`. When the task itself comes with images (the image to caption, the screenshot to reproduce), list them in the pair as `"task_images": [...]`; the task sheet, the judge and the evolving agent all see them. A mining pool groups candidates by task: `{"input_id": ..., "task": ..., "candidates": [{"images": [...]}, ...]}`.
 
 ### Output
 
@@ -156,11 +153,22 @@ Use a fresh output directory for each new run. Evolution writes the following un
 </p>
 <p align="center"><em>A human prefers the slide with the clearer main message; the initial evaluator rewards the richer one. Switching to a new direction after every unconfirmed revision leaves the correction unfinished; depth-first evolution keeps the direction until the correction is implemented and then tests whether it helps.</em></p>
 
-1. **Find a recurring error.** On the preference pairs, look for an observation the evaluator underuses or a task condition where it often picks the wrong output or calls a tie.
-2. **Choose a correction.** The agent cites examples, states what it thinks matters to raters, and specifies what the judge should record. This is a *direction*: it might need a new observation, a clearer definition of an existing one, or a different scoring rule.
-3. **Check the implementation.** On each cited example, did the judge record the intended distinction? Did the scoring rule use it as specified? A correct final ranking alone doesn’t answer either question. If the trace shows the correction is incomplete, the agent can repair it within the same direction.
-4. **Check the effect.** On CHECK comparisons, a one-sided sign test compares rankings that improved with rankings that got worse. The check also looks for harm outside the targeted errors. Inconclusive evidence leaves room for refinement; evidence against the correction ends the direction.
-5. **Select the best evaluator.** Validation compares the working version with the best retained version without exposing case-level validation results to the agent. The next direction starts from the best version and carries forward lessons from earlier attempts, including rollbacks.
+An evaluator asks a judge questions about **one** output and adds up what the answers are worth. EvalOpt is a **depth-first search over hypotheses about where the evaluator is wrong**. Each direction takes up one hypothesis and deepens it step by step; every step is held to the same two checks:
+
+- **M: is it implemented?** Does the evaluator now do what the hypothesis says, case by case? A correct final ranking alone does not answer this.
+- **G: does it help?** On CHECK comparisons, are the decisions the change alters better significantly more often than worse (one-sided sign test), without harm elsewhere?
+
+A step that passes both is confirmed; one not yet implemented, or with inconclusive G, is staged and refined; anything else is rolled back. When the direction ends, **validation** compares it with the best evaluator so far on CONFIRM, which no training decision sees (each further selection on the same CONFIRM must clear a stricter threshold, so trying many candidates does not select luck).
+
+**Three kinds of hypothesis**, of different grain:
+
+| Kind | Hypothesis | One step | M | G |
+| --- | --- | --- | --- | --- |
+| **Reweight** | The evaluator sees the right things but weighs them wrongly. | The agent states, for every observed field, whether and which way it counts; all strengths are fitted together on FIT. | Each rule scores the stated levels as stated. | CHECK, for the whole program. |
+| **Discover** | People reward properties the evaluator does not observe, each too weak to show on its own. | A *screen*: explain 300 FIT disagreements, write 24 questions about one output from the recurring kinds, and keep those that pass M and G. After K screens, everything kept is weighed with **one common strength**, so weak signals add up without a weight to overfit for each. | Per question: the judge's answers separate outputs (questions one answer dominates on a 100-output pilot are rewritten). | Per question: it fixes more decisions than it breaks on FIT and again on CHECK. For the weighed pool: CHECK. |
+| **Correct** (used when `--discover` is 0) | One property is missing or misread. | The agent proposes one rule, a new field or a revised field for the error class a residual analysis points to, citing example errors. | A blind second reader agrees with the judge on the cited examples, and the rule scores them as stated. | CHECK, inside and outside the error class. |
+
+**Choosing the next direction.** After a direction whose change was selected, the search goes deeper in the same kind, from the new best evaluator. Otherwise it moves to the next kind (reweight, then discover or correct). Reweight and discover try again only if the evaluator has changed since they last started. Correct moves on to the next error class. The search stops when no kind has anything left to try.
 
 <p align="center">
   <img src="docs/overview-assets/06_direction_flow_updated.png" alt="EvalOpt direction flow" width="780"/>
@@ -188,18 +196,7 @@ Within a direction, EvalOpt keeps a working version (**W**) and a reference for 
 | **Stage** | Implementation has not yet passed or effectiveness is inconclusive, within the stage limit | `W = C` |
 | **Roll back** | Otherwise | `W = R` |
 
-The agent retains the evidence even when it discards the edit. Each attempt records the change, both checks, and whether the proposed distinction predicts rater choices beyond the evaluator’s existing score margin (a Cochran-Mantel-Haenszel test stratified by margin). Lessons keep the supporting example, where the finding applies, its exceptions, and judgments to preserve. The agent sees this history before proposing another change, and a scoring rule that the evidence went against is refused if proposed again unchanged.
-
-### What is new in this version
-
-The search is the same depth-first loop; these parts were added or tightened:
-
-- **Choosing directions.** The first direction re-weighs all observation fields together (a *profile*), and it is taken up again whenever the selected evaluator gains a field. Later directions come from a residual analysis of the current errors on FIT: accuracy by margin band and by task condition, how ties arise, how often each field sides with raters, and stratified error examples with each field's contribution and the judge's own evidence. The agent diagnoses each example (observation error, missing property, or weighting) before proposing a correction.
-- **Implementation check.** A blind second reader, who sees both outputs but not which one was preferred, re-reads the cited examples; the judge must agree with it. When the judge, seeing one output at a time, puts two outputs at the same level that the blind reader separates, the check reports that the scale saturates at that level, so the agent can split the level instead of dropping the idea.
-- **Validation.** Each further selection on the same CONFIRM split must clear a stricter threshold, so that comparing many candidates against one validation set does not select a lucky one (`--no-spend` keeps one fixed threshold).
-- **Labels only.** Evolution uses which output was preferred, not the vote shares.
-- **Screening and accumulation.** Explanations of many errors lead candidate questions; questions that fix decisions on their own are pooled and weighed together with one strength (see above).
-- **Images and text.** When a candidate has both images and text (for example a web page's screenshots and its source), the judge sees both.
+Each attempt is recorded with its change, both checks, and whether the proposed distinction predicts rater choices beyond the existing score margin. The agent reads this history before proposing again, and a rule the evidence went against is refused if proposed again unchanged.
 
 ## Project Structure
 
@@ -209,10 +206,14 @@ evalopt/
   program.py             # Preference program and its utility shapes
   mining.py              # Disagreement-based selection, blinded annotation and adjudication
   directions.py          # Error classes, residual report, field quality, association test, rule fitting
-  evolve.py              # Depth-first evolution: directions, checks, W / R / B, lessons, screening, validation
+  evolve.py              # The depth-first search: directions, steps, W / R / B, choosing the next direction
+  propose.py             # Reweight and correct: changes the agent proposes, and their implementation check (M)
+  discover.py            # Discover: explanations, screened questions (M, G per question), weighing the pool
+  verify.py              # G on CHECK and validation on CONFIRM
+  records.py             # What attempts showed, the history the agent reads, refused changes
   data.py                # Pairs, task-disjoint splits, metric, bootstrap and sign test
   llm.py                 # OpenAI-compatible JSON-schema client with an on-disk cache
-scripts/                 # mine.py, evolve.py, evaluate.py, trim.py
+scripts/                 # mine.py, evolve.py, evaluate.py, trim.py, refine.py
 configs/                 # Seed evaluator for text-to-image and an example mining config
 docs/                    # Paper overview and figures
 tests/                   # Offline tests with a simulated model
@@ -221,6 +222,20 @@ tests/                   # Offline tests with a simulated model
 To use your own dataset, configure the pool `loader`, `python` signals (`"callable": "package.module:function"`), a `preference_loader` for existing preferences, and annotation `questions` in the mining config.
 
 For development, install `pytest` and run `python -m pytest`. The tests use a simulated model and need no API access.
+
+## Citation
+
+```bibtex
+@misc{tian2026evalopt,
+  title         = {EvalOpt: Evolving Evaluators for Open-Ended Tasks with Human Feedback},
+  author        = {Tian, Muzhao and Cheng, Anzhe and Zeng, Zezi and Yang, Yifan and Li, Yan and Gao, Xin and Huang, Zisu and Xu, Jingwen and Cheng, Mingxi and Liu, Bei and Qiu, Kai and Dai, Qi and Chen, Dong and Dong, Yue and Zheng, Xiaoqing and Luo, Chong},
+  year          = {2026},
+  eprint        = {2612.02431},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.AI},
+  url           = {https://arxiv.org/abs/2612.02431}
+}
+```
 
 ## License
 

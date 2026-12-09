@@ -75,3 +75,28 @@ def test_existing_preferences_label_without_annotation(monkeypatch):
     pref = {'pair_id': 'x', 'input_id': c['input_id'], 'task': c['task'], 'winner': c['b'], 'loser': c['a']}
     known, unlabelled = mining.match_existing(sel, [pref])
     assert len(known) == 1 and len(unlabelled) == 3 and known[0]['winner'] == c['b']
+
+
+def test_task_images_travel_with_the_task_through_mining(monkeypatch):
+    pool = [{**it, 'task_images': [f'img/{it["input_id"]}.png']} for it in POOL]
+    seen = []
+
+    class FakeEvaluator:  # records what an evaluator signal is asked to observe
+        program = None
+
+        def collect(self, pairs, cache_dir, workers):
+            seen.extend(pairs)
+            return {'sheets': {}, 'obs': {}}
+    monkeypatch.setattr(mining.Evaluator, 'load', staticmethod(lambda path: FakeEvaluator()))
+    mining.score_signals(pool, [{'name': 'e', 'kind': 'evaluator', 'spec': 's.json', 'group': 'e',
+                                 'dimension': 'overall'}], cache_dir=None)
+    assert seen and all(p['task_images'] == [f'img/{p["input_id"]}.png'] for p in seen)
+    monkeypatch.setattr(mining, 'load_callable', lambda path: fake_signals(path.split(':')[1]))
+    scores = mining.score_signals(pool, SIGNALS, cache_dir=None)
+    sel = mining.select(pool, SIGNALS, scores, budget=4, anchor_share=0)
+    assert all(c['task_images'] for c in sel)
+    questions, key = mining.annotation_tasks(sel, {'overall': 'Which is better?'})
+    assert all(q['task_images'] for q in questions)  # annotators see the image the task is about
+    labels = {q['question_id']: {'side': 'a', 'share': 1.0} for q in questions}
+    assert all(p['task_images'] for p in mining.to_pairs(sel, key, labels))
+    assert 'task_images' not in mining.select(POOL, SIGNALS, scores, budget=4, anchor_share=0)[0]  # text-only tasks
